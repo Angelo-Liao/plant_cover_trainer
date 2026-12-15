@@ -1,0 +1,6 @@
+{
+  "name": "Plant Cover Trainer",
+  "description": "Interactive 3D procedural plant cover estimation trainer for plant ecology and field vegetation survey practice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
