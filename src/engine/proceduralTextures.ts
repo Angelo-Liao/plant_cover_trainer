@@ -3,10 +3,12 @@ import { SeededRNG } from './prng';
 
 export interface ProceduralTextureBundle {
   leafVeinMap: THREE.CanvasTexture;
+  canopyLeafBacklitMap: THREE.CanvasTexture;
   grassBladeMap: THREE.CanvasTexture;
   soilAlbedoMap: THREE.CanvasTexture;
   soilRoughnessMap: THREE.CanvasTexture;
   barkAlbedoMap: THREE.CanvasTexture;
+  barkBumpMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -16,23 +18,29 @@ export interface ProceduralTextureBundle {
  */
 export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureBundle {
   const leafVeinMap = createBroadleafVeinTexture(maxAnisotropy);
+  const canopyLeafBacklitMap = createCanopyBacklitLeafTexture(maxAnisotropy);
   const grassBladeMap = createParallelVeinTexture(maxAnisotropy);
   const { albedo: soilAlbedoMap, roughness: soilRoughnessMap } =
     createQuadratSoilTextures(maxAnisotropy);
-  const barkAlbedoMap = createWoodyBarkTexture(maxAnisotropy);
+  const { albedo: barkAlbedoMap, bump: barkBumpMap } =
+    createWoodyBarkTextures(maxAnisotropy);
 
   return {
     leafVeinMap,
+    canopyLeafBacklitMap,
     grassBladeMap,
     soilAlbedoMap,
     soilRoughnessMap,
     barkAlbedoMap,
+    barkBumpMap,
     dispose: () => {
       leafVeinMap.dispose();
+      canopyLeafBacklitMap.dispose();
       grassBladeMap.dispose();
       soilAlbedoMap.dispose();
       soilRoughnessMap.dispose();
       barkAlbedoMap.dispose();
+      barkBumpMap.dispose();
     },
   };
 }
@@ -268,54 +276,242 @@ function createQuadratSoilTextures(maxAnisotropy: number): {
   return { albedo, roughness };
 }
 
-function createWoodyBarkTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const w = 256;
-  const h = 512;
+/**
+ * Generates a stained-glass-like backlit canopy leaf underside texture:
+ * Luminous sunlit mesophyll tissue with crisp, darker primary midrib, arcuate lateral veins,
+ * and delicate reticulate tertiary venation visible when looking up against daylight sky.
+ */
+function createCanopyBacklitLeafTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#c4bab0';
-  ctx.fillRect(0, 0, w, h);
+  // Base-to-tip luminous cellular gradient (brighter & slightly warmer toward sunlit margin/tip)
+  const grad = ctx.createLinearGradient(0, size, 0, 0);
+  grad.addColorStop(0, '#c6d6b0');
+  grad.addColorStop(0.35, '#e2eecd');
+  grad.addColorStop(0.78, '#f0f8df');
+  grad.addColorStop(1, '#f8fdec');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
 
-  const rng = new SeededRNG(7719);
-  // Longitudinal bark fissures and pale ridges
-  for (let i = 0; i < 190; i++) {
-    const x = rng.range(0, w);
-    const y = rng.range(0, h);
-    const segH = rng.range(30, 140);
-    const dark = rng.chance(0.58);
-    ctx.strokeStyle = dark
-      ? `rgba(42, 34, 28, ${rng.range(0.18, 0.42)})`
-      : `rgba(235, 228, 218, ${rng.range(0.12, 0.28)})`;
-    ctx.lineWidth = rng.range(1.2, 4.2);
+  const rng = new SeededRNG(8841);
+
+  // Fine organic mesophyll light-dapple mottling
+  for (let i = 0; i < 900; i++) {
+    const x = rng.range(0, size);
+    const y = rng.range(0, size);
+    const r = rng.range(3, 18);
+    const alpha = rng.range(0.02, 0.055);
+    ctx.fillStyle = rng.chance(0.55)
+      ? `rgba(255, 255, 224, ${alpha})`
+      : `rgba(42, 72, 30, ${alpha})`;
     ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.bezierCurveTo(
-      x + rng.range(-5, 5),
-      y + segH * 0.33,
-      x + rng.range(-5, 5),
-      y + segH * 0.66,
-      x + rng.range(-3, 3),
-      y + segH,
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine reticulate tertiary vein web (subtle dark vascular lines)
+  ctx.strokeStyle = 'rgba(46, 74, 34, 0.14)';
+  ctx.lineWidth = 0.85;
+  for (let i = 0; i < 140; i++) {
+    const x0 = rng.range(20, size - 20);
+    const y0 = rng.range(20, size - 20);
+    const ang = rng.range(0, Math.PI * 2);
+    const len = rng.range(16, 48);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(
+      x0 + Math.cos(ang + 0.35) * len * 0.5,
+      y0 + Math.sin(ang + 0.35) * len * 0.5,
+      x0 + Math.cos(ang) * len,
+      y0 + Math.sin(ang) * len,
     );
     ctx.stroke();
   }
 
-  // Subtle lichen/bark grain flecks
-  for (let i = 0; i < 400; i++) {
-    ctx.fillStyle = rng.chance(0.5)
-      ? 'rgba(55, 45, 36, 0.16)'
-      : 'rgba(195, 204, 184, 0.14)';
-    ctx.fillRect(rng.range(0, w), rng.range(0, h), rng.range(2, 6), rng.range(2, 10));
+  // Secondary pinnate arcuate lateral veins (thicker dark opaque vascular shadow when backlit)
+  const pairs = 10;
+  for (let i = 1; i <= pairs; i++) {
+    const t = i / (pairs + 1.15);
+    const yStart = size * (0.96 - t * 0.86);
+    const yEnd = Math.max(size * 0.04, yStart - size * (0.24 - t * 0.11));
+    const spread = size * (0.48 - Math.abs(t - 0.42) * 0.22);
+
+    for (const dir of [-1, 1]) {
+      // Backlit dark vascular silhouette
+      ctx.strokeStyle = 'rgba(44, 68, 30, 0.42)';
+      ctx.lineWidth = Math.max(1.2, 3.6 * (1 - t * 0.55));
+      ctx.beginPath();
+      ctx.moveTo(size * 0.5, yStart);
+      ctx.bezierCurveTo(
+        size * 0.5 + dir * spread * 0.38,
+        yStart - (yStart - yEnd) * 0.16,
+        size * 0.5 + dir * spread * 0.78,
+        yStart - (yStart - yEnd) * 0.52,
+        size * 0.5 + dir * spread,
+        yEnd,
+      );
+      ctx.stroke();
+
+      // Thin pale woody highlight ridge on underside of vein
+      ctx.strokeStyle = 'rgba(232, 246, 198, 0.45)';
+      ctx.lineWidth = Math.max(0.7, 1.5 * (1 - t * 0.55));
+      ctx.beginPath();
+      ctx.moveTo(size * 0.5, yStart - 1);
+      ctx.bezierCurveTo(
+        size * 0.5 + dir * spread * 0.38,
+        yStart - (yStart - yEnd) * 0.16 - 1,
+        size * 0.5 + dir * spread * 0.78,
+        yStart - (yStart - yEnd) * 0.52 - 1,
+        size * 0.5 + dir * spread,
+        yEnd - 1,
+      );
+      ctx.stroke();
+
+      // Tertiary forks branching off each lateral vein
+      for (let b = 0; b < 2; b++) {
+        const bt = 0.45 + b * 0.28;
+        const bx = size * 0.5 + dir * spread * bt;
+        const by = yStart - (yStart - yEnd) * (bt * 0.65);
+        ctx.strokeStyle = 'rgba(48, 74, 34, 0.26)';
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + dir * 24, by - 22);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Prominent central midrib tapering smoothly from petiole base to apex
+  for (let s = 0; s < 16; s++) {
+    const t0 = s / 16;
+    const t1 = (s + 1) / 16;
+    const y0 = size * (1 - t0 * 0.95);
+    const y1 = size * (1 - t1 * 0.95);
+    ctx.strokeStyle = 'rgba(40, 62, 28, 0.56)';
+    ctx.lineWidth = Math.max(1.4, 8.2 * (1 - t0 * 0.78));
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, y0);
+    ctx.lineTo(size * 0.5, y1);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(222, 238, 186, 0.55)';
+    ctx.lineWidth = Math.max(0.8, 3.2 * (1 - t0 * 0.78));
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, y0);
+    ctx.lineTo(size * 0.5, y1);
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
   tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
 }
+
+function createWoodyBarkTextures(maxAnisotropy: number): {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+} {
+  const w = 256;
+  const h = 512;
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = w;
+  albedoCanvas.height = h;
+  const ctx = albedoCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = w;
+  bumpCanvas.height = h;
+  const bctx = bumpCanvas.getContext('2d')!;
+
+  ctx.fillStyle = '#aba095';
+  ctx.fillRect(0, 0, w, h);
+
+  bctx.fillStyle = '#808080';
+  bctx.fillRect(0, 0, w, h);
+
+  const rng = new SeededRNG(7719);
+
+  // Interlacing deep bark furrows and rough weathered plates
+  for (let i = 0; i < 260; i++) {
+    const x = rng.range(0, w);
+    const y = rng.range(0, h);
+    const segH = rng.range(36, 175);
+    const dark = rng.chance(0.62);
+    const c1x = x + rng.range(-7, 7);
+    const c2x = x + rng.range(-7, 7);
+    const ex = x + rng.range(-4, 4);
+    const lw = rng.range(1.4, 5.2);
+
+    ctx.strokeStyle = dark
+      ? `rgba(28, 22, 18, ${rng.range(0.28, 0.58)})`
+      : `rgba(226, 218, 206, ${rng.range(0.16, 0.34)})`;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.bezierCurveTo(c1x, y + segH * 0.33, c2x, y + segH * 0.66, ex, y + segH);
+    ctx.stroke();
+
+    bctx.strokeStyle = dark
+      ? `rgba(18, 18, 18, ${rng.range(0.35, 0.65)})`
+      : `rgba(235, 235, 235, ${rng.range(0.25, 0.5)})`;
+    bctx.lineWidth = lw * 1.1;
+    bctx.beginPath();
+    bctx.moveTo(x, y);
+    bctx.bezierCurveTo(c1x, y + segH * 0.33, c2x, y + segH * 0.66, ex, y + segH);
+    bctx.stroke();
+  }
+
+  // Horizontal lenticels & bark plate cracks
+  for (let i = 0; i < 140; i++) {
+    const x = rng.range(0, w);
+    const y = rng.range(0, h);
+    const len = rng.range(6, 18);
+    ctx.strokeStyle = 'rgba(34, 26, 20, 0.32)';
+    ctx.lineWidth = rng.range(0.8, 1.8);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y + rng.range(-2, 2));
+    ctx.stroke();
+  }
+
+  // Subtle pale crustose lichen & mossy bark grain flecks
+  for (let i = 0; i < 420; i++) {
+    const x = rng.range(0, w);
+    const y = rng.range(0, h);
+    const rw = rng.range(2, 7);
+    const rh = rng.range(2, 12);
+    const v = rng.next();
+    ctx.fillStyle =
+      v < 0.45
+        ? 'rgba(42, 34, 26, 0.22)'
+        : v < 0.78
+          ? 'rgba(176, 188, 162, 0.16)'
+          : 'rgba(128, 148, 102, 0.14)';
+    ctx.fillRect(x, y, rw, rh);
+  }
+
+  const albedo = new THREE.CanvasTexture(albedoCanvas);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.anisotropy = Math.min(8, maxAnisotropy);
+  albedo.needsUpdate = true;
+
+  const bump = new THREE.CanvasTexture(bumpCanvas);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.wrapT = THREE.RepeatWrapping;
+  bump.anisotropy = Math.min(8, maxAnisotropy);
+  bump.needsUpdate = true;
+
+  return { albedo, bump };
+}
+

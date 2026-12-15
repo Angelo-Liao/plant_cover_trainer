@@ -59,19 +59,37 @@ function createSkyDomeTexture(): THREE.CanvasTexture {
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(
+
+  // Crisp alpine daylight azure zenith softening toward luminous atmospheric periphery
+  const baseGrad = ctx.createRadialGradient(
     size * 0.5,
     size * 0.5,
-    size * 0.05,
+    size * 0.04,
     size * 0.5,
     size * 0.5,
-    size * 0.62,
+    size * 0.68,
   );
-  grad.addColorStop(0, '#A5CBEF');
-  grad.addColorStop(0.55, '#C4DEF5');
-  grad.addColorStop(1, '#E2EFFA');
-  ctx.fillStyle = grad;
+  baseGrad.addColorStop(0, '#96C3EC');
+  baseGrad.addColorStop(0.55, '#BCDAF4');
+  baseGrad.addColorStop(1, '#DCECF9');
+  ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, size, size);
+
+  // Subtle warm sunlit haze matching overhead sun vector (0.32, 0.91, 0.26)
+  const sunGlow = ctx.createRadialGradient(
+    size * 0.68,
+    size * 0.34,
+    size * 0.02,
+    size * 0.68,
+    size * 0.34,
+    size * 0.44,
+  );
+  sunGlow.addColorStop(0, 'rgba(255, 252, 236, 0.58)');
+  sunGlow.addColorStop(0.45, 'rgba(255, 250, 232, 0.20)');
+  sunGlow.addColorStop(1, 'rgba(255, 250, 232, 0.0)');
+  ctx.fillStyle = sunGlow;
+  ctx.fillRect(0, 0, size, size);
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -174,15 +192,15 @@ export const CanopyViewport: React.FC<CanopyViewportProps> = ({
     scene.environment = envTex;
     pmrem.dispose();
 
-    // Forest sunlight from above + warm/cool hemisphere fill so leaf undersides show subtle botanical depth
-    const sunLight = new THREE.DirectionalLight(0xfff6e2, 2.25);
-    sunLight.position.set(6, 18, 5);
+    // Forest sunlight from above + warm/cool hemisphere fill so dark branches contrast crisply with luminous backlit leaves
+    const sunLight = new THREE.DirectionalLight(0xfff5dc, 2.15);
+    sunLight.position.set(6.5, 18, 5.2);
     scene.add(sunLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xd7ecff, 0x6f8256, 1.38);
+    const hemiLight = new THREE.HemisphereLight(0xd7ecff, 0x5c6e46, 1.15);
     scene.add(hemiLight);
 
-    const bounceLight = new THREE.DirectionalLight(0xdde8cc, 0.52);
+    const bounceLight = new THREE.DirectionalLight(0xdbe8c8, 0.42);
     bounceLight.position.set(-4, -5, -4);
     scene.add(bounceLight);
 
@@ -372,8 +390,9 @@ export const CanopyViewport: React.FC<CanopyViewportProps> = ({
 
       for (const tr of data.trees) {
         const mats = createCanopyTreeMaterialSet(
-          textures.leafVeinMap,
+          textures.canopyLeafBacklitMap,
           textures.barkAlbedoMap,
+          textures.barkBumpMap,
           tr.treeColorHex,
           windUniforms,
         );

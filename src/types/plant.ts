@@ -57,7 +57,7 @@ export type PlantPrototypeId =
   | 'pinnateCompound'
   | 'basalRosette';
 
-export type CanopyFoliageType = 'broadleaf' | 'palmate' | 'pinnate';
+export type CanopyFoliageType = 'broadleaf' | 'oak' | 'palmate' | 'pinnate';
 
 export interface PlantPrototypeBlueprint {
   id: PlantPrototypeId;

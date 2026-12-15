@@ -16,7 +16,10 @@ import {
   createProceduralTextures,
   type ProceduralTextureBundle,
 } from './proceduralTextures';
-import { createAnalysisMaskMaterial } from './windMaterial';
+import {
+  createAnalysisMaskMaterial,
+  createStaticCanopyBacklitLeafMaterial,
+} from './windMaterial';
 
 /** Shared canonical Forest Canopy camera geometry ensuring viewer === analyzer 1:1 */
 export const CANOPY_FOV_DEG = 65;
@@ -416,20 +419,15 @@ export class CoverageAnalysisEngine {
         woodMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
           map: this.textures.barkAlbedoMap,
+          bumpMap: this.textures.barkBumpMap,
+          bumpScale: 0.032,
           vertexColors: true,
-          roughness: 0.9,
+          roughness: 0.92,
           metalness: 0.0,
         });
-        leafMat = new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: this.textures.leafVeinMap,
-          vertexColors: true,
-          roughness: 0.62,
-          metalness: 0.0,
-          emissive: new THREE.Color(0x1f3d1c),
-          emissiveIntensity: 0.24, // Subtle sunlight transmission through canopy leaves
-          side: THREE.DoubleSide,
-        });
+        leafMat = createStaticCanopyBacklitLeafMaterial(
+          this.textures.canopyLeafBacklitMap,
+        );
         disposables.push(woodMat, leafMat);
       }
 
