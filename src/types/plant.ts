@@ -4,6 +4,8 @@ export type Language = 'zh-TW' | 'en';
 
 export type TrainingMode = 'herbaceous' | 'canopy';
 
+export type DensityMode = 'target' | 'random';
+
 export type DifficultyLevel = 1 | 2 | 3 | 4;
 
 export type DisplayMode = 'natural' | 'silhouette' | 'speciesColor';

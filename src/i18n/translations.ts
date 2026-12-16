@@ -1,9 +1,16 @@
 import type { Language, PlantPrototypeId } from '../types/plant';
 
+export interface AboutSectionContent {
+  title: string;
+  paragraphs: string[];
+  bullets?: string[];
+}
+
 export interface TranslationDictionary {
   appTitle: string;
   modeHerbaceous: string;
   modeCanopy: string;
+  aboutBtn: string;
   calibrationBtn: string;
   langToggle: string;
 
@@ -14,10 +21,12 @@ export interface TranslationDictionary {
   levelShort: (level: number) => string;
   levelDesc: Record<1 | 2 | 3 | 4, string>;
   canopyLevelDesc: Record<1 | 2 | 3 | 4, string>;
+  densityModeLabel: string;
+  densityModeRandom: string;
+  densityModeTarget: string;
+  densityRandomHint: string;
   targetCoverage: string;
   canopyTargetCoverage: string;
-  targetCoverageHint: string;
-  canopyTargetCoverageHint: string;
   seedLabel: string;
   seedApply: string;
   regenerateScene: string;
@@ -65,8 +74,6 @@ export interface TranslationDictionary {
   canopySkyGapLabel: string;
   canopyWoodyLabel: string;
   canopyTreeCountUnit: (n: number) => string;
-  canopyProjectionNoteTitle: string;
-  canopyProjectionNoteBody: string;
   canopyStratumSub: string;
   canopyStratumMid: string;
   canopyStratumHigh: string;
@@ -116,6 +123,17 @@ export interface TranslationDictionary {
     }
   >;
 
+  // About This Website Page
+  aboutTitle: string;
+  aboutSubtitle: string;
+  aboutBackBtn: string;
+  aboutQuickStepsTitle: string;
+  aboutQuickSteps: Array<{ step: string; title: string; desc: string }>;
+  aboutSections: AboutSectionContent[];
+  aboutAuditCtaTitle: string;
+  aboutAuditCtaDesc: string;
+  aboutAuditCtaBtn: string;
+
   // Calibration & Accuracy Audit Modal
   auditTitle: string;
   auditSubtitle: string;
@@ -150,34 +168,37 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     appTitle: 'Plant Cover Trainer',
     modeHerbaceous: '草本樣區',
     modeCanopy: '林下冠層',
+    aboutBtn: '關於本站',
     calibrationBtn: '精度驗證',
     langToggle: 'EN',
 
-    sceneSettings: '樣區設定',
-    canopySettings: '冠層樣點設定',
+    sceneSettings: '練習設定',
+    canopySettings: '練習設定',
     difficulty: '難度等級',
     levelShort: (level) => `L${level}`,
     levelDesc: {
-      1: '單一植物形態，輪廓明確',
+      1: '單一植物，輪廓明確',
       2: '2–3 種植物，輕度重疊',
-      3: '3–4 種植物，多元形態與交錯',
-      4: '4–5 種植物，垂直分層與複雜重疊',
+      3: '3–4 種植物，多元交錯',
+      4: '4–5 種植物，多層重疊',
     },
     canopyLevelDesc: {
-      1: '單純冠層及明顯大型林隙',
-      2: '較細碎枝葉與中等林隙',
-      3: '多棵樹木、複葉與不規則林隙',
-      4: '多層冠層（次冠／主冠）與複雜枝葉',
+      1: '單純冠層、明顯大林隙',
+      2: '細碎枝葉、中等林隙',
+      3: '多棵樹木、不規則林隙',
+      4: '多層冠層、複雜枝葉',
     },
-    targetCoverage: '目標總覆蓋度區間',
-    canopyTargetCoverage: '目標天空遮蔽區間',
-    targetCoverageHint: '僅控制生成密度並含隨機擾動，答案由正交像素精算',
-    canopyTargetCoverageHint: '僅引導樹冠密度並含隨機擾動，答案嚴格扣除枝葉天空間隙',
-    seedLabel: '種子碼',
-    seedApply: '套用',
-    regenerateScene: '重新生成',
-    generatingScene: '建構植群與計算中…',
-    generatingCanopy: '建構森林分枝冠層與計算中…',
+    densityModeLabel: '覆蓋度出題方式',
+    densityModeRandom: '隨機盲測',
+    densityModeTarget: '指定比例',
+    densityRandomHint: '每次出題皆隨機決定密度，作答前不提示數值。',
+    targetCoverage: '目標比例（約略值）',
+    canopyTargetCoverage: '目標比例（約略值）',
+    seedLabel: '題目編號',
+    seedApply: '載入',
+    regenerateScene: '換一題',
+    generatingScene: '正在生成植群樣區…',
+    generatingCanopy: '正在生成森林冠層…',
 
     cameraTopDown: '正俯視',
     cameraOblique: '斜視',
@@ -194,46 +215,42 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     breezeOff: '微風：關',
     grid10x10On: '10×10 格線：開',
     grid10x10Off: '10×10 格線：關',
-    quadratScaleLabel: '1.0 × 1.0 m 樣區 · 正交垂直投影',
-    canopyScaleLabel: '林下仰望 · FOV 65° 固定矩形透視（4:3）',
-    restPoseNotice: '已平滑回歸無風靜止基準姿態，與 2D 投影遮罩完全對齊',
-    canopyTiltWarning: '目前為微傾檢視模式，估測前請切回「垂直仰視」以對齊計算視野',
+    quadratScaleLabel: '1.0 × 1.0 m 樣區 · 垂直投影',
+    canopyScaleLabel: '林下仰望 · 固定 4:3 視野',
+    restPoseNotice: '已切換回無風靜止姿態，與 2D 投影答案完全對齊',
+    canopyTiltWarning: '目前為微傾檢視模式，估測前請切回「垂直仰視」對齊畫面範圍',
 
-    estimationTitle: '絕對覆蓋度估測',
-    absoluteCoverNote: '各植物獨立計算水平垂直投影（0–100%），總和可超過 100%',
+    estimationTitle: '估測各植物覆蓋度',
+    absoluteCoverNote: '分別估測每種植物佔樣區的百分比（可重疊，總和可超過 100%）。',
     speciesCode: (letter) => `Plant ${letter}`,
     individualsUnit: (n) => `${n} 株`,
     estimateInputLabel: '估測覆蓋度',
-    submitAnswer: '提交估測答案',
-    nextQuestion: '下一題（生成全新樣區）',
-    nextCanopyQuestion: '下一題（生成全新冠層）',
-    totalEstimatedSum: '各物種估測加總',
-    sumCanExceedNote: '不須加總為 100%',
+    submitAnswer: '對答案',
+    nextQuestion: '下一題',
+    nextCanopyQuestion: '下一題',
+    totalEstimatedSum: '各植物估測總和',
+    sumCanExceedNote: '可超過 100%',
 
-    canopyEstimationTitle: '冠層天空遮蔽率估測',
-    canopyEstimationNote:
-      '請估測整個矩形畫面中被樹幹、枝條與葉片遮蔽的天空比例（0–100%），必須扣除樹冠內部所有可見天空之細碎間隙。',
-    canopyCoverInputLabel: '估測天空遮蔽比例',
+    canopyEstimationTitle: '估測天空遮蔽比例',
+    canopyEstimationNote: '估測畫面中被樹幹、枝條與葉片遮住的天空比例（須扣除枝葉間的天空間隙）。',
+    canopyCoverInputLabel: '你的估測比例',
     canopyActualCoverLabel: '實際天空遮蔽率',
-    canopySkyGapLabel: '可見天空間隙（林隙）',
-    canopyWoodyLabel: '枝幹獨立遮蔽占比',
+    canopySkyGapLabel: '可見天空間隙',
+    canopyWoodyLabel: '其中枝幹佔比',
     canopyTreeCountUnit: (n) => `${n} 棵喬木`,
-    canopyProjectionNoteTitle: '透視畫面比例 vs. 半球立體角說明',
-    canopyProjectionNoteBody:
-      '本模式採用與畫面完全一致的 65° 固定視野透視矩形像素遮蔽率，確保所見即所算；與森林生態學魚眼半球攝影（天頂角餘弦加權立體角比例）在邊緣視角權重上略有差異。',
     canopyStratumSub: '次冠層',
     canopyStratumMid: '主冠層',
     canopyStratumHigh: '突出冠層',
 
-    resultsTitle: '答案解析與誤差評估',
+    resultsTitle: '作答結果',
     estimatedLabel: '你的估測',
-    actualLabel: '實際計算',
+    actualLabel: '答案',
     biasLabel: '偏差',
     absErrorLabel: '絕對誤差',
-    unionCoverLabel: '全樣區總植被覆蓋度（聯集）',
-    sumCoverLabel: '各物種覆蓋度加總',
-    meanAbsError: '平均絕對誤差',
-    verdictAccurate: '準確（誤差 ≤ 2 pp）',
+    unionCoverLabel: '全樣區總覆蓋度（聯集）',
+    sumCoverLabel: '各植物覆蓋度加總',
+    meanAbsError: '平均誤差',
+    verdictAccurate: '準確（≤ 2 pp）',
     verdictOver: (pp) => `高估 ${pp} pp`,
     verdictUnder: (pp) => `低估 ${pp} pp`,
     ppUnit: 'pp',
@@ -242,7 +259,7 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       'pp 為「Percentage Points（百分點）」的縮寫，代表你的估測值與實際覆蓋度之間的直接相減差值（估測值 − 實際值），而非相對誤差百分比。',
     ppTooltipExample:
       '例如：實際為 38%、估測為 45%，誤差為 +7.0 pp（高估 7 個百分點）；估測為 31% 則為 -7.0 pp（低估 7 個百分點）。',
-    errorScaleLabel: '誤差色階：小（綠）→ 大（紅）',
+    errorScaleLabel: '誤差色階：準確（綠）→ 偏大（紅）',
 
     analysisToolsTitle: '視覺化投影解析',
     view3DScene: '3D 樣區',
@@ -250,51 +267,112 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     viewSideBySide: '並排比較',
     viewBinaryMask: '黑白遮罩',
     viewColorOverlay: '色彩標示',
-    gridOverlayToggle: '10×10 等面積格線',
+    gridOverlayToggle: '10×10 格線',
     gridCellHint: '每格 = 1% 樣區面積（10 × 10 cm）',
-    canopyGridCellHint: '每格 = 1% 觀測畫面像素面積（10 × 10 等分）',
-    isolateSpeciesLabel: '單一物種隔離檢視',
-    allSpeciesOption: '全部物種',
+    canopyGridCellHint: '每格 = 1% 觀測畫面面積（10 × 10 等分）',
+    isolateSpeciesLabel: '點選單一植物可單獨查看投影',
+    allSpeciesOption: '顯示全部',
     sideBySideLeftLabel: '正交俯視原始植群',
-    sideBySideRightLabel: '正交覆蓋投影分析',
+    sideBySideRightLabel: '覆蓋投影分析',
     canopySideBySideLeftLabel: '垂直仰視原始冠層',
-    canopySideBySideRightLabel: '天空遮蔽二值遮罩（扣除所有林隙）',
+    canopySideBySideRightLabel: '天空遮蔽遮罩（扣除所有林隙）',
     soloActiveNotice: (code, actual) => `僅顯示 ${code} 完整獨立投影（不受他種遮蔽）：${actual}%`,
 
     prototypes: {
       graminoid: {
         name: '禾本科型',
-        traits: '線形彎曲葉 · 叢生型 · 基生',
+        traits: '線形彎曲葉 · 叢生',
       },
       smallBroadleaf: {
         name: '小型單葉型',
-        traits: '細小卵形單葉 · 分枝型 · 互生',
+        traits: '細小卵形單葉 · 分枝',
       },
       largeBroadleaf: {
         name: '大型單葉型',
-        traits: '寬大心形單葉 · 直立型 · 明顯遮蔽',
+        traits: '寬大心形單葉 · 明顯遮蔽',
       },
       prostrateCreeper: {
         name: '匍匐蔓生型',
-        traits: '貼地匍匐莖 · 三出複葉 · 跨隙延伸',
+        traits: '貼地匍匐莖 · 三出複葉',
       },
       palmateLobed: {
         name: '掌狀裂葉型',
-        traits: '掌狀深裂鋸齒葉緣 · 不規則內隙',
+        traits: '掌狀深裂鋸齒葉緣',
       },
       pinnateLobed: {
         name: '羽狀裂葉型',
-        traits: '直立羽狀深裂葉 · 交錯缺刻輪廓',
+        traits: '直立羽狀深裂葉',
       },
       pinnateCompound: {
         name: '羽狀複葉型',
-        traits: '拱形葉軸對生小葉 · 細碎透空輪廓',
+        traits: '拱形葉軸對生小葉',
       },
       basalRosette: {
         name: '貼地蓮座型',
-        traits: '倒披針波狀葉 · 基生放射排列',
+        traits: '基生放射波狀葉',
       },
     },
+
+    aboutTitle: '關於本網站與計算方法',
+    aboutSubtitle:
+      'Plant Cover Trainer 是一套專為植物生態學、森林生態學與野外植群調查設計的互動式覆蓋度視覺訓練平台，完全於瀏覽器本地即時運算，免登入即可開始練習。',
+    aboutBackBtn: '返回練習',
+    aboutQuickStepsTitle: '三步驟快速上手',
+    aboutQuickSteps: [
+      {
+        step: '01',
+        title: '觀察 3D 植群或冠層',
+        desc: '在草本模式中可自由旋轉、切換正俯視與斜視；在林下冠層模式中以垂直仰視觀察枝葉與天空間隙，也可切換剪影與分類色輔助辨識。',
+      },
+      {
+        step: '02',
+        title: '估測覆蓋百分比',
+        desc: '選擇難度等級（L1–L4）與「隨機盲測」或「指定比例」，拉動滑桿或輸入數值，寫下你對各植物或冠層遮蔽率的目視估測。',
+      },
+      {
+        step: '03',
+        title: '比對誤差與投影遮罩',
+        desc: '點擊「對答案」後，系統會顯示精確像素計算結果、誤差百分點（pp），並提供黑白遮罩、色彩標示與 10×10 等面積格線協助校準手感。',
+      },
+    ],
+    aboutSections: [
+      {
+        title: '草本樣區：絕對覆蓋度計算規則（1 × 1 m 正交投影）',
+        paragraphs: [
+          '草本模式模擬標準 1 × 1 m 野外樣區，利用 WebGL2 離屏正交相機以 1024 × 1024 解析度（超過一百萬個等面積取樣像素）將 3D 植物幾何垂直投影至地面，計算精確的絕對覆蓋度（Absolute Cover）。',
+        ],
+        bullets: [
+          '單一物種範圍為 0% 至 100%，同種植物葉片重疊區域僅計入一次（空間聯集去重）。',
+          '不同物種分開獨立渲染計算：即使下層植物被上層寬葉遮住，其完整投影面積仍計入該物種自身的絕對覆蓋度。',
+          '因此不同物種的絕對覆蓋度加總可以超過 100%，不須強制相加為 100%。',
+          '伸出 1 × 1 m 樣框邊界以外的葉片與枝條會被正交視錐嚴格裁切，不計入樣區覆蓋度。',
+        ],
+      },
+      {
+        title: '林下冠層：固定視野透視比例與半球攝影之差異說明',
+        paragraphs: [
+          '林下冠層模式模擬調查者站立於林下垂直仰望樹冠。為了確保「眼睛看到的畫面」與「系統計算的答案」完全一致，本模式採用與畫面 1:1 鎖定的 65° 垂直視角、4:3 矩形透視投影（離屏計算解析度 1024 × 768）。',
+          '覆蓋度答案嚴格計算所有樹幹、多級分枝、小枝與葉片遮蔽天空的實際像素比例，並精確扣除樹冠外緣與枝葉內部所有透出天空的細碎林隙，而非僅以樹冠外輪廓凸包估算。',
+          '方法學備註：本模式計算的是「平面透視矩形畫面的等權像素遮蔽率」，與森林生態學中使用魚眼鏡頭進行之半球攝影（Hemispherical Photography，依天頂角進行立體角餘弦加權的 Canopy Closure）在視野邊緣權重上略有不同，特此說明以便教學與研究人員正確解讀。',
+        ],
+      },
+      {
+        title: '隨機盲測、指定比例擾動與無風靜止基準',
+        paragraphs: [
+          '為了避免使用者在練習時透過介面設定反推標準答案，本平台在生成機制上採用以下設計原則：',
+        ],
+        bullets: [
+          '「隨機盲測」模式會依你選擇的難度等級，於每次出題時在寬廣的自然密度區間內隨機生成場景，且在提交答案前完全不顯示任何目標比例提示。',
+          '「指定比例」模式中的目標滑桿僅用於引導生成密度，並刻意加入小幅隨機擾動；最終標準答案一律以實際生成之 3D 幾何像素投影為準，絕非直接回傳滑桿數值。',
+          '微風擺動動畫僅供視覺觀察立體層次與野外臨場感；所有標準答案均固定於「無風靜止基準姿態（Rest Pose）」下計算，提交答案後畫面亦會平滑回歸靜止姿態，與 2D 遮罩完美對齊。',
+          '每道題目皆具備可重現的「題目編號（Seed）」，課堂教學時可將編號分享給全班，讓所有學生在完全相同的 3D 樣區下進行估測比較。',
+        ],
+      },
+    ],
+    aboutAuditCtaTitle: '想確認 GPU 面積計算是否準確？',
+    aboutAuditCtaDesc:
+      '你可以隨時開啟內建的「覆蓋度引擎精度驗證」，在你的瀏覽器上即時執行已知面積幾何體基準測試（矩形、圓盤、重疊聯集、邊界裁切、跨種遮蔽、透視中空林隙）以及多解析度收斂驗證。',
+    aboutAuditCtaBtn: '開啟精度驗證面板',
 
     auditTitle: '覆蓋度引擎精度驗證',
     auditSubtitle: '於瀏覽器 GPU 離屏管線即時執行解析幾何基準與多解析度收斂測試',
@@ -356,34 +434,37 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     appTitle: 'Plant Cover Trainer',
     modeHerbaceous: 'Herbaceous Quadrat',
     modeCanopy: 'Forest Canopy',
+    aboutBtn: 'About',
     calibrationBtn: 'Accuracy Audit',
     langToggle: '繁中',
 
-    sceneSettings: 'Quadrat Setup',
-    canopySettings: 'Canopy Station Setup',
+    sceneSettings: 'Practice Setup',
+    canopySettings: 'Practice Setup',
     difficulty: 'Difficulty',
     levelShort: (level) => `L${level}`,
     levelDesc: {
-      1: 'Single morphology, clear outline',
+      1: 'Single plant, clear outline',
       2: '2–3 species, light overlap',
-      3: '3–4 species, mixed forms & overlap',
-      4: '4–5 species, vertical strata & dense overlap',
+      3: '3–4 species, mixed forms',
+      4: '4–5 species, dense layers',
     },
     canopyLevelDesc: {
-      1: 'Simple canopy with distinct open gaps',
-      2: 'Finer branching & moderate sky gaps',
-      3: 'Multiple trees, mixed foliage & irregular gaps',
-      4: 'Multi-stratum crowns & complex twig network',
+      1: 'Simple canopy, wide gaps',
+      2: 'Finer twigs, moderate gaps',
+      3: 'Multiple trees, irregular gaps',
+      4: 'Multi-stratum, dense twigs',
     },
-    targetCoverage: 'Target Cover Range',
-    canopyTargetCoverage: 'Target Sky Occlusion Range',
-    targetCoverageHint: 'Guides generation density with random jitter; answers are pixel-computed',
-    canopyTargetCoverageHint: 'Guides crown density with jitter; exact answer deducts all internal sky gaps',
-    seedLabel: 'Seed',
+    densityModeLabel: 'Density Mode',
+    densityModeRandom: 'Blind Random',
+    densityModeTarget: 'Target %',
+    densityRandomHint: 'Randomizes density every round with no hints before you answer.',
+    targetCoverage: 'Target Cover (Approx.)',
+    canopyTargetCoverage: 'Target Cover (Approx.)',
+    seedLabel: 'Scene ID',
     seedApply: 'Load',
-    regenerateScene: 'Regenerate',
-    generatingScene: 'Building plants & computing…',
-    generatingCanopy: 'Building forest canopy & computing…',
+    regenerateScene: 'New Scene',
+    generatingScene: 'Building quadrat…',
+    generatingCanopy: 'Building forest canopy…',
 
     cameraTopDown: 'Top-Down',
     cameraOblique: 'Oblique',
@@ -400,45 +481,42 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     breezeOff: 'Breeze: Off',
     grid10x10On: '10×10 Grid: On',
     grid10x10Off: '10×10 Grid: Off',
-    quadratScaleLabel: '1.0 × 1.0 m Quadrat · Orthographic Vertical Cover',
-    canopyScaleLabel: 'Understory Zenith · Fixed 65° Perspective (4:3)',
-    restPoseNotice: 'Settled to windless rest pose for pixel-exact alignment with 2D masks',
-    canopyTiltWarning: 'Tilt inspection active—return to Zenith View to match exact measured frame',
+    quadratScaleLabel: '1.0 × 1.0 m Quadrat · Vertical Cover',
+    canopyScaleLabel: 'Understory Zenith · Fixed 4:3 View',
+    restPoseNotice: 'Settled to windless rest pose for exact alignment with 2D masks',
+    canopyTiltWarning: 'Tilt view active — switch back to Zenith View to align with measured frame',
 
-    estimationTitle: 'Absolute Cover Estimates',
-    absoluteCoverNote: 'Each species is measured independently (0–100%); totals may exceed 100%',
+    estimationTitle: 'Estimate Plant Cover',
+    absoluteCoverNote: 'Estimate each plant independently (0–100%; totals may exceed 100%).',
     speciesCode: (letter) => `Plant ${letter}`,
     individualsUnit: (n) => `${n} plants`,
     estimateInputLabel: 'Estimated Cover',
-    submitAnswer: 'Submit Estimates',
-    nextQuestion: 'Next Quadrat',
-    nextCanopyQuestion: 'Next Canopy Scene',
-    totalEstimatedSum: 'Sum of Estimates',
-    sumCanExceedNote: 'Need not sum to 100%',
+    submitAnswer: 'Check Answer',
+    nextQuestion: 'Next Question',
+    nextCanopyQuestion: 'Next Question',
+    totalEstimatedSum: 'Total of Estimates',
+    sumCanExceedNote: 'Can exceed 100%',
 
-    canopyEstimationTitle: 'Canopy Sky Occlusion Estimate',
+    canopyEstimationTitle: 'Estimate Sky Occlusion',
     canopyEstimationNote:
-      'Estimate the percentage of the rectangular sky frame occluded by trunks, branches, and leaves (0–100%). Deduct all visible sky gaps inside crown outlines.',
-    canopyCoverInputLabel: 'Estimated Sky Occlusion',
+      'Estimate how much of the sky frame is blocked by trunks, branches, and leaves (exclude all open sky gaps).',
+    canopyCoverInputLabel: 'Your Estimate',
     canopyActualCoverLabel: 'Actual Sky Occlusion',
     canopySkyGapLabel: 'Open Sky Gaps',
-    canopyWoodyLabel: 'Woody Branch Occlusion',
+    canopyWoodyLabel: 'Woody Branches Only',
     canopyTreeCountUnit: (n) => `${n} trees`,
-    canopyProjectionNoteTitle: 'Perspective Pixel Ratio vs. Hemispherical Closure',
-    canopyProjectionNoteBody:
-      'This mode computes exact 65° planar perspective pixel occlusion matching your screen frame 1:1. Unlike fisheye hemispherical photography (cosine-weighted solid angle), every visible screen pixel carries equal weight.',
     canopyStratumSub: 'Sub-canopy',
     canopyStratumMid: 'Main Canopy',
     canopyStratumHigh: 'Emergent',
 
-    resultsTitle: 'Results & Error Analysis',
-    estimatedLabel: 'Estimated',
-    actualLabel: 'Actual',
+    resultsTitle: 'Results',
+    estimatedLabel: 'Your Estimate',
+    actualLabel: 'Answer',
     biasLabel: 'Bias',
     absErrorLabel: 'Abs. Error',
     unionCoverLabel: 'Total Ground Cover (Union)',
     sumCoverLabel: 'Sum of Species Covers',
-    meanAbsError: 'Mean Abs. Error',
+    meanAbsError: 'Avg. Error',
     verdictAccurate: 'Accurate (≤ 2 pp)',
     verdictOver: (pp) => `Over +${pp} pp`,
     verdictUnder: (pp) => `Under -${pp} pp`,
@@ -448,7 +526,7 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       'pp stands for percentage points—the direct arithmetic difference between your estimate and the actual cover (Estimated − Actual), rather than a relative percentage error.',
     ppTooltipExample:
       'Example: if actual cover is 38% and you estimate 45%, the bias is +7.0 pp (overestimated by 7 percentage points).',
-    errorScaleLabel: 'Error scale: Small (Green) → Large (Red)',
+    errorScaleLabel: 'Error scale: Accurate (Green) → Large (Red)',
 
     analysisToolsTitle: 'Projection Analysis',
     view3DScene: '3D Quadrat',
@@ -456,52 +534,113 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     viewSideBySide: 'Side-by-Side',
     viewBinaryMask: 'Binary Mask',
     viewColorOverlay: 'Color Overlay',
-    gridOverlayToggle: '10×10 Equal-Area Grid',
+    gridOverlayToggle: '10×10 Grid',
     gridCellHint: 'Each cell = 1% quadrat area (10 × 10 cm)',
-    canopyGridCellHint: 'Each cell = 1% viewport pixel area (10 × 10 equal cells)',
-    isolateSpeciesLabel: 'Isolate Species Projection',
-    allSpeciesOption: 'All Species',
-    sideBySideLeftLabel: 'Orthographic Top-Down Scene',
-    sideBySideRightLabel: 'Orthographic Cover Mask',
-    canopySideBySideLeftLabel: 'Zenith Upward Canopy',
-    canopySideBySideRightLabel: 'Binary Sky-Gap Mask (Gaps Excluded)',
+    canopyGridCellHint: 'Each cell = 1% viewport area (10 × 10 cells)',
+    isolateSpeciesLabel: 'Click a plant below to inspect its solo projection',
+    allSpeciesOption: 'Show All',
+    sideBySideLeftLabel: 'Top-Down Scene',
+    sideBySideRightLabel: 'Cover Mask',
+    canopySideBySideLeftLabel: 'Zenith Canopy',
+    canopySideBySideRightLabel: 'Sky-Gap Mask (Gaps Excluded)',
     soloActiveNotice: (code, actual) =>
       `Showing full isolated projection for ${code} (including occluded leaves): ${actual}%`,
 
     prototypes: {
       graminoid: {
         name: 'Tufted Graminoid',
-        traits: 'Linear arched blades · Tufted · Basal',
+        traits: 'Arched linear blades · Tufted',
       },
       smallBroadleaf: {
         name: 'Small Simple-Leaf',
-        traits: 'Fine ovate simple leaves · Branching · Alternate',
+        traits: 'Fine ovate simple leaves · Branching',
       },
       largeBroadleaf: {
         name: 'Large Simple-Leaf',
-        traits: 'Wide cordate simple blades · Erect · Strong shade',
+        traits: 'Wide cordate blades · Strong shade',
       },
       prostrateCreeper: {
         name: 'Prostrate Creeper',
-        traits: 'Creeping stolons · Trifoliate · Gap-spanning',
+        traits: 'Creeping stolons · Trifoliate',
       },
       palmateLobed: {
         name: 'Palmate-Lobed Forb',
-        traits: 'Deeply palmate-lobed margins · Internal gaps',
+        traits: 'Deeply palmate-lobed margins',
       },
       pinnateLobed: {
         name: 'Pinnate-Lobed Forb',
-        traits: 'Upright deeply pinnate-lobed blades · Serrate sinuses',
+        traits: 'Upright pinnate-lobed blades',
       },
       pinnateCompound: {
         name: 'Pinnate Compound',
-        traits: 'Arched rachis paired leaflets · Fine airy texture',
+        traits: 'Arched rachis paired leaflets',
       },
       basalRosette: {
         name: 'Basal Rosette',
-        traits: 'Undulate oblanceolate leaves · Radial basal',
+        traits: 'Radial undulate basal leaves',
       },
     },
+
+    aboutTitle: 'About This Website & Methodology',
+    aboutSubtitle:
+      'Plant Cover Trainer is a lightweight interactive training tool for plant ecology, forest ecology, and field vegetation surveys—running entirely in your browser with no account required.',
+    aboutBackBtn: 'Back to Practice',
+    aboutQuickStepsTitle: 'How to Practice in 3 Steps',
+    aboutQuickSteps: [
+      {
+        step: '01',
+        title: 'Inspect the 3D Scene',
+        desc: 'Orbit or switch top-down/oblique views in the 1×1 m quadrat, or look straight up at the forest canopy. Toggle Silhouette or Color modes anytime for visual study.',
+      },
+      {
+        step: '02',
+        title: 'Enter Your Estimates',
+        desc: 'Pick a difficulty level (L1–L4) and choose Blind Random or Target % mode, then enter your visual percentage estimate for each species or total sky occlusion.',
+      },
+      {
+        step: '03',
+        title: 'Review Masks & Calibrate',
+        desc: 'Submit to see exact GPU-measured cover, signed error in percentage points (pp), binary/color masks, and a 10×10 equal-area grid to sharpen your visual intuition.',
+      },
+    ],
+    aboutSections: [
+      {
+        title: 'Herbaceous Quadrat: Absolute Cover Rules (1 × 1 m Orthographic Projection)',
+        paragraphs: [
+          'The herbaceous mode simulates a standard 1 × 1 m field quadrat. An offscreen WebGL2 orthographic camera renders each species vertically onto the ground plane at 1024 × 1024 resolution (>1 million equal-area pixels) to compute exact Absolute Cover.',
+        ],
+        bullets: [
+          'Each species is scored from 0% to 100%; overlapping leaves of the same species are counted only once (spatial union).',
+          'Different species are evaluated independently: understory foliage shaded by taller species still counts in full toward its own species cover.',
+          'Because strata overlap, the sum of individual species covers may naturally exceed 100%.',
+          'Foliage extending beyond the 1 × 1 m quadrat frame is strictly clipped by the orthographic frustum and excluded.',
+        ],
+      },
+      {
+        title: 'Forest Canopy: Perspective Pixel Ratio vs. Hemispherical Closure',
+        paragraphs: [
+          'The canopy mode simulates an understory observer looking vertically up through multi-stratum woody crowns. To guarantee 1:1 visual fidelity between what you see and what is measured, both the viewport and offscreen GPU analyzer share an identical fixed 65° vertical FOV and 4:3 rectangular aspect ratio (1024 × 768).',
+          'The measured answer counts every pixel occluded by trunks, woody boughs, twigs, and leaves while strictly deducting all open sky gaps inside crown silhouettes—never approximating crowns as solid convex hulls.',
+          'Methodological note: this mode measures equal-weight planar perspective pixel occlusion across the 4:3 frame. Unlike fisheye hemispherical photography (cosine-weighted solid-angle canopy closure), peripheral pixels are weighted equally with central pixels so visual judgment directly matches the screen.',
+        ],
+      },
+      {
+        title: 'Blind Random Mode, Target Jitter & Windless Rest Pose',
+        paragraphs: [
+          'To ensure genuine estimation training rather than reverse-engineering UI controls, the generator follows four transparent rules:',
+        ],
+        bullets: [
+          'Blind Random mode chooses a fresh unpredictable cover density every round across a wide natural range while honoring your selected Difficulty (L1–L4), with zero numeric hints before submission.',
+          'Target % mode uses your slider only to guide generation density and adds intentional random jitter; the ground-truth answer is always measured directly from the rendered 3D geometry.',
+          'Wind animation is strictly for realistic field observation. Ground-truth cover is always calculated in the windless Rest Pose, and submitting smoothly settles plants to Rest Pose for 1:1 alignment with 2D masks.',
+          'Every scene has a reproducible Scene ID (Seed) so instructors and students can load the exact same 3D quadrat or canopy station for classroom comparison.',
+        ],
+      },
+    ],
+    aboutAuditCtaTitle: 'Verify GPU Area Accuracy Live',
+    aboutAuditCtaDesc:
+      'Open the built-in Accuracy Audit anytime to run live synthetic benchmarks (known-area square, disk, overlap union, boundary clip, occluded understory, perspective hollow sky-gap frame) and multi-resolution convergence checks directly on your GPU.',
+    aboutAuditCtaBtn: 'Open Accuracy Audit',
 
     auditTitle: 'Coverage Engine Accuracy Audit',
     auditSubtitle: 'Live GPU offscreen benchmarks and multi-resolution convergence checks',
