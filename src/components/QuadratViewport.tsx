@@ -307,33 +307,34 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
     scene.background = naturalBg.clone();
     scene.fog = new THREE.Fog(naturalBg, 4.2, 11.5);
 
-    // Studio/outdoor procedural environment reflections (zero external dependencies)
+    // Studio/outdoor procedural environment reflections (kept subtle so foliage shadows stay crisp)
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
+    scene.environmentIntensity = 0.42;
     pmrem.dispose();
 
-    // Warm/Cool balanced 3-point outdoor lighting rig
-    const keyLight = new THREE.DirectionalLight(0xfff5e0, 2.35);
-    keyLight.position.set(1.6, 3.2, 1.3);
+    // High-definition sunlit outdoor lighting rig with tight inter-leaf contact shadows
+    const keyLight = new THREE.DirectionalLight(0xfff5e0, 2.75);
+    keyLight.position.set(1.5, 3.1, 1.25);
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(2048, 2048);
-      keyLight.shadow.camera.left = -0.95;
-      keyLight.shadow.camera.right = 0.95;
-      keyLight.shadow.camera.top = 0.95;
-      keyLight.shadow.camera.bottom = -0.95;
+      keyLight.shadow.camera.left = -0.68;
+      keyLight.shadow.camera.right = 0.68;
+      keyLight.shadow.camera.top = 0.68;
+      keyLight.shadow.camera.bottom = -0.68;
       keyLight.shadow.camera.near = 0.5;
-      keyLight.shadow.camera.far = 7.0;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.015;
+      keyLight.shadow.camera.far = 6.5;
+      keyLight.shadow.bias = -0.00025;
+      keyLight.shadow.normalBias = 0.0028;
     }
     scene.add(keyLight);
 
-    const hemiLight = new THREE.HemisphereLight(0xd9ebff, 0x8d7d67, 1.1);
+    const hemiLight = new THREE.HemisphereLight(0xd9ebff, 0x6b5d4c, 0.64);
     scene.add(hemiLight);
 
-    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.55);
+    const rimLight = new THREE.DirectionalLight(0xdbeafe, 0.48);
     rimLight.position.set(-1.8, 1.5, -1.6);
     scene.add(rimLight);
 
@@ -646,7 +647,7 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
           if (b.stemMesh) b.stemMesh.material = b.materials.silhouette;
         } else {
           b.leafMesh.material = b.materials.speciesColor;
-          if (b.stemMesh) b.stemMesh.material = b.materials.speciesColor;
+          if (b.stemMesh) b.stemMesh.material = b.materials.speciesColorStem;
         }
       }
 

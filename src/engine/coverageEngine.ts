@@ -17,6 +17,7 @@ import {
   type ProceduralTextureBundle,
 } from './proceduralTextures';
 import {
+  attachStaticLeafEdgeShader,
   createAnalysisMaskMaterial,
   createStaticCanopyBacklitLeafMaterial,
 } from './windMaterial';
@@ -308,8 +309,13 @@ export class CoverageAnalysisEngine {
           metalness: 0.0,
           side: THREE.DoubleSide,
         });
-        stemMat = leafMat;
-        disposables.push(leafMat);
+        attachStaticLeafEdgeShader(leafMat, 0.28);
+        stemMat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(sp.speciesColorHex).multiplyScalar(0.82),
+          roughness: 0.82,
+          metalness: 0.0,
+        });
+        disposables.push(leafMat, stemMat);
       } else {
         leafMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
@@ -322,6 +328,7 @@ export class CoverageAnalysisEngine {
           metalness: 0.0,
           side: THREE.DoubleSide,
         });
+        attachStaticLeafEdgeShader(leafMat, 0.42);
         stemMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
           vertexColors: true,
@@ -416,17 +423,22 @@ export class CoverageAnalysisEngine {
         });
         disposables.push(woodMat, leafMat);
       } else {
+        const isOak = tr.foliageType === 'oak';
         woodMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
-          map: this.textures.barkAlbedoMap,
-          bumpMap: this.textures.barkBumpMap,
-          bumpScale: 0.032,
+          map: isOak ? this.textures.oakBarkAlbedoMap : this.textures.barkAlbedoMap,
+          bumpMap: isOak ? this.textures.oakBarkBumpMap : this.textures.barkBumpMap,
+          bumpScale: isOak ? 0.072 : 0.032,
           vertexColors: true,
           roughness: 0.92,
           metalness: 0.0,
         });
         leafMat = createStaticCanopyBacklitLeafMaterial(
-          this.textures.canopyLeafBacklitMap,
+          tr.foliageType === 'conifer'
+            ? this.textures.canopyConiferNeedleMap
+            : isOak
+              ? this.textures.canopyOakLeafMap
+              : this.textures.canopyLeafBacklitMap,
         );
         disposables.push(woodMat, leafMat);
       }
@@ -703,6 +715,7 @@ export class CoverageAnalysisEngine {
       metalness: 0.0,
       side: THREE.DoubleSide,
     });
+    attachStaticLeafEdgeShader(leafMat, 0.38);
     const stemMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,

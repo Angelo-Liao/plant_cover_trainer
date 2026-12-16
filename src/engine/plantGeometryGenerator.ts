@@ -130,6 +130,7 @@ function buildAxialLeafGeometry(params: AxialLeafParams): THREE.BufferGeometry {
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
   const windParams = new Float32Array(vertCount * 2);
+  const leafEdges = new Float32Array(vertCount);
 
   const uOffsets = [-1.0, -0.5, 0.0, 0.5, 1.0];
   const cordateDip = params.shape === 'cordate' ? params.length * 0.11 : 0;
@@ -183,14 +184,16 @@ function buildAxialLeafGeometry(params: AxialLeafParams): THREE.BufferGeometry {
       uvs[vIdx * 2] = (uNorm + 1) * 0.5;
       uvs[vIdx * 2 + 1] = t;
 
-      // Subtle midrib brightening
-      const midribBoost = absU < 0.1 ? 1.05 : 1.0 - absU * 0.04;
+      // Subtle base-depth shading & crisp midrib brightening so overlapping blades separate cleanly
+      const baseDepthShade = 0.86 + 0.14 * Math.pow(t, 0.55);
+      const midribBoost = (absU < 0.1 ? 1.07 : 1.0 - absU * 0.05) * baseDepthShade;
       colors[vIdx * 3] = Math.min(1, _colorTmp.r * midribBoost);
       colors[vIdx * 3 + 1] = Math.min(1, _colorTmp.g * midribBoost);
       colors[vIdx * 3 + 2] = Math.min(1, _colorTmp.b * midribBoost);
 
       windParams[vIdx * 2] = bladeWind;
       windParams[vIdx * 2 + 1] = params.windPhase;
+      leafEdges[vIdx] = absU === 1.0 || iy === lSegs ? 1.0 : 0.0;
       vIdx++;
     }
   }
@@ -211,6 +214,7 @@ function buildAxialLeafGeometry(params: AxialLeafParams): THREE.BufferGeometry {
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aLeafEdge', new THREE.BufferAttribute(leafEdges, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -248,6 +252,7 @@ function buildPalmateLobedLeafGeometry(
   const uvs = new Float32Array(totalVerts * 2);
   const colors = new Float32Array(totalVerts * 3);
   const windParams = new Float32Array(totalVerts * 2);
+  const leafEdges = new Float32Array(totalVerts);
 
   // Center vertex (petiole attachment)
   positions[0] = 0;
@@ -260,6 +265,7 @@ function buildPalmateLobedLeafGeometry(
   colors[2] = baseColor.b * 1.06;
   windParams[0] = windWeight * 0.15;
   windParams[1] = windPhase;
+  leafEdges[0] = 0.0;
 
   let vIdx = 1;
   for (let rIdx = 1; rIdx <= radialSteps; rIdx++) {
@@ -306,6 +312,7 @@ function buildPalmateLobedLeafGeometry(
 
       windParams[vIdx * 2] = windWeight * (0.2 + 0.8 * rf * rf);
       windParams[vIdx * 2 + 1] = windPhase;
+      leafEdges[vIdx] = rIdx === radialSteps ? 1.0 : 0.0;
       vIdx++;
     }
   }
@@ -334,6 +341,7 @@ function buildPalmateLobedLeafGeometry(
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aLeafEdge', new THREE.BufferAttribute(leafEdges, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -444,9 +452,9 @@ function createIndividualPalette(
   bp: PlantPrototypeBlueprint,
   rng: SeededRNG,
 ): { base: THREE.Color; tip: THREE.Color; stem: THREE.Color } {
-  const hueShift = rng.range(-0.028, 0.028);
-  const satShift = rng.range(-0.07, 0.07);
-  const lightShift = rng.range(-0.06, 0.06);
+  const hueShift = rng.range(-0.011, 0.011);
+  const satShift = rng.range(-0.04, 0.04);
+  const lightShift = rng.range(-0.035, 0.035);
 
   const base = new THREE.Color(bp.baseColorHex).offsetHSL(hueShift, satShift, lightShift);
   const tip = new THREE.Color(bp.tipColorHex).offsetHSL(
@@ -1131,6 +1139,7 @@ export function buildSpeciesCohortGeometry(
     leafGeometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(0), 2));
     leafGeometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(0), 3));
     leafGeometry.setAttribute('aWindParam', new THREE.BufferAttribute(new Float32Array(0), 2));
+    leafGeometry.setAttribute('aLeafEdge', new THREE.BufferAttribute(new Float32Array(0), 1));
   }
 
   let stemGeometry: THREE.BufferGeometry | null = null;

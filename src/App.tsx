@@ -320,7 +320,6 @@ export default function App() {
         onTrainingModeChange={handleTrainingModeChange}
         onToggleAbout={() => setAboutOpen((v) => !v)}
         onToggleLanguage={() => setLanguage((l) => (l === 'zh-TW' ? 'en' : 'zh-TW'))}
-        onOpenCalibration={() => setCalibrationOpen(true)}
         t={t}
       />
 

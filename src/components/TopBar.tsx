@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, CheckCircle2, Globe } from 'lucide-react';
+import { BookOpen, Globe } from 'lucide-react';
 import type { TranslationDictionary } from '../i18n/translations';
 import type { Language, TrainingMode } from '../types/plant';
 
@@ -10,7 +10,6 @@ interface TopBarProps {
   onTrainingModeChange: (mode: TrainingMode) => void;
   onToggleAbout: () => void;
   onToggleLanguage: () => void;
-  onOpenCalibration: () => void;
   t: TranslationDictionary;
 }
 
@@ -20,7 +19,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   onTrainingModeChange,
   onToggleAbout,
   onToggleLanguage,
-  onOpenCalibration,
   t,
 }) => {
   return (
@@ -60,7 +58,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
       </nav>
 
-      {/* Zone 3: Utilities (About + Accuracy Audit + Language Switch) */}
+      {/* Zone 3: Utilities (About + Language Switch) */}
       <div className="flex items-center gap-2 shrink-0">
         <button
           type="button"
@@ -74,15 +72,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <BookOpen className={`h-4 w-4 ${aboutOpen ? 'text-white' : 'text-[#2D6A4F]'}`} />
           <span className="hidden sm:inline">{t.aboutBtn}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenCalibration}
-          className="flex items-center gap-1.5 rounded-lg border border-[#E0DDD4] bg-[#F8F7F3] px-3 py-1.5 text-sm font-medium text-[#1C2420] transition-colors hover:border-[#C8C4B8] hover:bg-[#EFECE4] whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <CheckCircle2 className="h-4 w-4 text-[#2D6A4F]" />
-          <span className="hidden md:inline">{t.calibrationBtn}</span>
         </button>
 
         <button

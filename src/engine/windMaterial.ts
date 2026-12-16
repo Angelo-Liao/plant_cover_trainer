@@ -14,8 +14,11 @@ function attachWindShader(
   material: THREE.Material,
   uniforms: WindUniforms,
   cacheKeySuffix: string,
+  leafEdgeDarken = 0.0,
 ): void {
-  material.customProgramCacheKey = () => `pct-wind-${cacheKeySuffix}`;
+  const hasLeafEdge = leafEdgeDarken > 0.001;
+  material.customProgramCacheKey = () =>
+    `pct-wind-${cacheKeySuffix}-${hasLeafEdge ? Math.round(leafEdgeDarken * 100) : '0'}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uWindStrength = uniforms.uWindStrength;
@@ -25,12 +28,14 @@ function attachWindShader(
       `#include <common>
       attribute vec2 aWindParam;
       uniform float uTime;
-      uniform float uWindStrength;`,
+      uniform float uWindStrength;
+      ${hasLeafEdge ? 'attribute float aLeafEdge; varying float vLeafEdge;' : ''}`,
     );
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
+      ${hasLeafEdge ? 'vLeafEdge = aLeafEdge;' : ''}
       if (uWindStrength > 0.0001) {
         float flex = aWindParam.x;
         float phase = aWindParam.y;
@@ -44,6 +49,25 @@ function attachWindShader(
         transformed.y -= abs(sway) * 0.0045;
       }`,
     );
+
+    if (hasLeafEdge) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <common>',
+        `#include <common>
+        varying float vLeafEdge;`,
+      );
+
+      // Natural crisp leaf-margin bevel: subtle inner highlight ridge + sharp darker perimeter cuticle
+      // separates overlapping leaves clearly in dense multi-species stands without cartoony outlines
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float edgeBand = smoothstep(0.68, 0.99, vLeafEdge);
+        float innerHighlight = smoothstep(0.42, 0.70, vLeafEdge) * (1.0 - edgeBand);
+        diffuseColor.rgb *= mix(1.0, ${(1.0 - leafEdgeDarken).toFixed(3)}, edgeBand);
+        diffuseColor.rgb *= (1.0 + innerHighlight * 0.09);`,
+      );
+    }
   };
 }
 
@@ -52,6 +76,7 @@ export interface SpeciesMaterialSet {
   naturalStem: THREE.MeshStandardMaterial;
   silhouette: THREE.MeshBasicMaterial;
   speciesColor: THREE.MeshStandardMaterial;
+  speciesColorStem: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -73,7 +98,7 @@ export function createSpeciesMaterialSet(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  attachWindShader(naturalLeaf, windUniforms, 'std-leaf');
+  attachWindShader(naturalLeaf, windUniforms, 'std-leaf', 0.42);
 
   const naturalStem = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -82,36 +107,61 @@ export function createSpeciesMaterialSet(
     metalness: 0.0,
     side: THREE.FrontSide,
   });
-  attachWindShader(naturalStem, windUniforms, 'std-stem');
+  attachWindShader(naturalStem, windUniforms, 'std-stem', 0.0);
 
   // High-contrast dark ink silhouette preserving every fine tooth & blade contour
   const silhouette = new THREE.MeshBasicMaterial({
     color: 0x151a17,
     side: THREE.DoubleSide,
   });
-  attachWindShader(silhouette, windUniforms, 'basic-sil');
+  attachWindShader(silhouette, windUniforms, 'basic-sil', 0.0);
 
-  // Distinct species color with light diffuse shading so 3D form & overlap stay legible
+  // Distinct species color with crisp leaf-margin bevel so overlapping leaves stay clearly readable
   const speciesColor = new THREE.MeshStandardMaterial({
     color: new THREE.Color(speciesColorHex),
-    roughness: 0.74,
+    roughness: 0.72,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  attachWindShader(speciesColor, windUniforms, 'std-species');
+  attachWindShader(speciesColor, windUniforms, 'std-species-leaf', 0.28);
+
+  const speciesColorStem = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(speciesColorHex).multiplyScalar(0.82),
+    roughness: 0.82,
+    metalness: 0.0,
+    side: THREE.FrontSide,
+  });
+  attachWindShader(speciesColorStem, windUniforms, 'std-species-stem', 0.0);
 
   return {
     naturalLeaf,
     naturalStem,
     silhouette,
     speciesColor,
+    speciesColorStem,
     dispose: () => {
       naturalLeaf.dispose();
       naturalStem.dispose();
       silhouette.dispose();
       speciesColor.dispose();
+      speciesColorStem.dispose();
     },
   };
+}
+
+/**
+ * Attaches the same crisp leaf-margin bevel shader (without wind displacement)
+ * to offscreen static materials used for 2D orthographic snapshots and specimen portraits.
+ */
+export function attachStaticLeafEdgeShader(
+  material: THREE.Material,
+  leafEdgeDarken = 0.42,
+): void {
+  const zeroWind: WindUniforms = {
+    uTime: { value: 0 },
+    uWindStrength: { value: 0 },
+  };
+  attachWindShader(material, zeroWind, 'static-leaf', leafEdgeDarken);
 }
 
 export interface CanopyMaterialSet {
@@ -223,6 +273,7 @@ export function createCanopyTreeMaterialSet(
   barkBumpMap: THREE.Texture,
   treeColorHex: string,
   windUniforms: WindUniforms,
+  bumpScale = 0.032,
 ): CanopyMaterialSet {
   const naturalLeaf = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -238,7 +289,7 @@ export function createCanopyTreeMaterialSet(
     color: 0xffffff,
     map: barkMap,
     bumpMap: barkBumpMap,
-    bumpScale: 0.032,
+    bumpScale,
     vertexColors: true,
     roughness: 0.92,
     metalness: 0.0,

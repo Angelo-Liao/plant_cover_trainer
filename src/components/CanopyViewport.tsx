@@ -389,12 +389,22 @@ export const CanopyViewport: React.FC<CanopyViewportProps> = ({
       }
 
       for (const tr of data.trees) {
+        const isOak = tr.foliageType === 'oak';
+        const leafTex =
+          tr.foliageType === 'conifer'
+            ? textures.canopyConiferNeedleMap
+            : isOak
+              ? textures.canopyOakLeafMap
+              : textures.canopyLeafBacklitMap;
+        const barkAlbedo = isOak ? textures.oakBarkAlbedoMap : textures.barkAlbedoMap;
+        const barkBump = isOak ? textures.oakBarkBumpMap : textures.barkBumpMap;
         const mats = createCanopyTreeMaterialSet(
-          textures.canopyLeafBacklitMap,
-          textures.barkAlbedoMap,
-          textures.barkBumpMap,
+          leafTex,
+          barkAlbedo,
+          barkBump,
           tr.treeColorHex,
           windUniforms,
+          isOak ? 0.072 : 0.032,
         );
         const woodMesh = new THREE.Mesh(tr.woodGeometry, mats.naturalWood);
         woodMesh.frustumCulled = false;
