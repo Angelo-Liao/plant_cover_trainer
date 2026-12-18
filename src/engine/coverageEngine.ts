@@ -22,10 +22,15 @@ import {
   createStaticCanopyBacklitLeafMaterial,
 } from './windMaterial';
 
-/** Shared canonical Forest Canopy camera geometry ensuring viewer === analyzer 1:1 */
-export const CANOPY_FOV_DEG = 65;
-export const CANOPY_ASPECT = 4 / 3;
-export const CANOPY_EYE_HEIGHT_M = 1.6;
+/** Shared canonical 10 x 10 m Forest Canopy survey geometry ensuring viewer === analyzer 1:1 */
+export const CANOPY_PLOT_SIZE_M = 10.0;
+export const CANOPY_FOV_DEG = 98;
+export const CANOPY_ASPECT = 1;
+export const CANOPY_EYE_HEIGHT_M = 1.55;
+/** Physical height of the suspended 10 x 10 m white PVC survey frame (~5.90 m mid-air, below lowest boughs) */
+export const CANOPY_FRAME_HEIGHT_M =
+  CANOPY_EYE_HEIGHT_M +
+  (CANOPY_PLOT_SIZE_M * 0.5) / Math.tan(THREE.MathUtils.degToRad(CANOPY_FOV_DEG * 0.5));
 
 export interface AnalysisSpeciesInput {
   index: number;
@@ -74,8 +79,8 @@ export class CoverageAnalysisEngine {
     this.orthoCam.updateProjectionMatrix();
     this.orthoCam.updateMatrixWorld();
 
-    // Canopy camera: human understory eye height looking straight up (+Y) with fixed 65° FOV, 4:3 aspect
-    this.canopyCam = new THREE.PerspectiveCamera(CANOPY_FOV_DEG, CANOPY_ASPECT, 0.1, 80);
+    // Canopy camera: standing on forest floor (1.55 m) looking straight up (+Y) through exact 10x10 m frame
+    this.canopyCam = new THREE.PerspectiveCamera(CANOPY_FOV_DEG, CANOPY_ASPECT, 0.1, 120);
     this.canopyCam.position.set(0, CANOPY_EYE_HEIGHT_M, 0);
     this.canopyCam.up.set(0, 0, -1);
     this.canopyCam.lookAt(0, CANOPY_EYE_HEIGHT_M + 10, 0);
@@ -179,21 +184,26 @@ export class CoverageAnalysisEngine {
     ).percent;
   }
 
+  private measureCanopyEntries(
+    trees: CanopyTreeEntry[],
+    width: number,
+    height: number,
+    woodOnly = false,
+  ): { pixels: number; totalPixels: number; percent: number; buffer: Uint8Array } {
+    const geos: THREE.BufferGeometry[] = [];
+    for (const tr of trees) {
+      geos.push(tr.woodGeometry);
+      if (!woodOnly) geos.push(tr.leafGeometry);
+    }
+    return this.measureGeometriesWithCamera(geos, this.canopyCam, width, height);
+  }
+
   measureQuickCanopyCover(
     trees: CanopyTreeEntry[],
     probeWidth = 256,
-    probeHeight = 192,
+    probeHeight = 256,
   ): number {
-    const allGeos: THREE.BufferGeometry[] = [];
-    for (const tr of trees) {
-      allGeos.push(tr.woodGeometry, tr.leafGeometry);
-    }
-    return this.measureGeometriesWithCamera(
-      allGeos,
-      this.canopyCam,
-      probeWidth,
-      probeHeight,
-    ).percent;
+    return this.measureCanopyEntries(trees, probeWidth, probeHeight, false).percent;
   }
 
   /**
@@ -385,7 +395,7 @@ export class CoverageAnalysisEngine {
     trees: CanopyTreeEntry[],
     mode: 'natural' | 'silhouette' | 'speciesColor',
     outW = 512,
-    outH = 384,
+    outH = 512,
   ): string {
     const { target, buffer } = this.getTargetAndBuffer(outW, outH);
     const scene = new THREE.Scene();
@@ -394,7 +404,7 @@ export class CoverageAnalysisEngine {
     if (mode !== 'silhouette') {
       scene.environment = this.envTexture;
       const sun = new THREE.DirectionalLight(0xfff7e6, 2.2);
-      sun.position.set(6, 18, 5);
+      sun.position.set(8, 28, 6);
       scene.add(sun);
       // Warm bounced understory light + crisp sky skylight so leaf undersides read naturally
       const hemi = new THREE.HemisphereLight(0xd7ecff, 0x6f8256, 1.35);
@@ -625,27 +635,20 @@ export class CoverageAnalysisEngine {
   }
 
   /**
-   * Full Forest Canopy 1024x768 fixed-FOV (65°, 4:3) sky-occlusion calculation.
+   * Full Forest Canopy 1024x1024 fixed-FOV (65°, 1:1 square) sky-occlusion calculation.
    * Counts exact foliage + branch pixels against open sky pixels (strictly deducting all internal gaps).
    */
   analyzeCanopy(
     trees: CanopyTreeEntry[],
     width = 1024,
-    height = 768,
+    height = 1024,
   ): CanopyAnalysisResult {
     const t0 = performance.now();
     const outW = 512;
-    const outH = 384;
+    const outH = 512;
 
-    const allGeos: THREE.BufferGeometry[] = [];
-    const woodGeos: THREE.BufferGeometry[] = [];
-    for (const tr of trees) {
-      allGeos.push(tr.woodGeometry, tr.leafGeometry);
-      woodGeos.push(tr.woodGeometry);
-    }
-
-    const totalRaw = this.measureGeometriesWithCamera(allGeos, this.canopyCam, width, height);
-    const woodRaw = this.measureGeometriesWithCamera(woodGeos, this.canopyCam, width, height);
+    const totalRaw = this.measureCanopyEntries(trees, width, height, false);
+    const woodRaw = this.measureCanopyEntries(trees, width, height, true);
 
     const binaryMaskUrl = this.maskBufferToDataUrl(
       totalRaw.buffer,
@@ -903,10 +906,10 @@ export class CoverageAnalysisEngine {
   }
 
   /**
-   * 2 synthetic Canopy upward-perspective benchmarks (1024 x 768, FOV 65°):
+   * 2 synthetic Canopy upward-perspective benchmarks (1024 x 1024, FOV 65°):
    * proves exact half-sky occlusion (50.00%) and internal sky-gap deduction (64% outer - 25% hole = 39.00%).
    */
-  runCanopySyntheticBenchmarks(width = 1024, height = 768): CalibrationBenchmarkResult[] {
+  runCanopySyntheticBenchmarks(width = 1024, height = 1024): CalibrationBenchmarkResult[] {
     const results: CalibrationBenchmarkResult[] = [];
     const tolerance = 0.15;
     const distAboveEye = 10.0;
@@ -1017,19 +1020,15 @@ export class CoverageAnalysisEngine {
 
   runCanopyResolutionConvergence(trees: CanopyTreeEntry[]): ResolutionConvergenceRow[] {
     const pairs: Array<[number, number]> = [
-      [256, 192],
-      [512, 384],
-      [1024, 768],
-      [2048, 1536],
+      [256, 256],
+      [512, 512],
+      [1024, 1024],
+      [2048, 2048],
     ];
-    const allGeos: THREE.BufferGeometry[] = [];
-    for (const tr of trees) {
-      allGeos.push(tr.woodGeometry, tr.leafGeometry);
-    }
 
     const rawRows = pairs.map(([w, h]) => {
       const t0 = performance.now();
-      const res = this.measureGeometriesWithCamera(allGeos, this.canopyCam, w, h);
+      const res = this.measureCanopyEntries(trees, w, h, false);
       const dt = performance.now() - t0;
       return {
         resolutionLabel: `${w} × ${h}`,

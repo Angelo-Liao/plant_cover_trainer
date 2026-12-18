@@ -91,3 +91,40 @@ input[type='range'].field-slider::-moz-range-thumb {
 .field-scroll::-webkit-scrollbar-thumb:hover {
   background: #B8B4A7;
 }
+
+@keyframes botanical-ring-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes botanical-leaf-sway {
+  0%,
+  100% {
+    transform: rotate(-4deg) scale(1);
+  }
+  50% {
+    transform: rotate(4deg) scale(1.05);
+  }
+}
+
+.animate-botanical-ring {
+  transform-origin: center;
+  animation: botanical-ring-spin 2.4s linear infinite;
+}
+
+.animate-botanical-leaf {
+  transform-origin: 24px 30px;
+  animation: botanical-leaf-sway 2.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-botanical-ring,
+  .animate-botanical-leaf {
+    animation: none;
+  }
+}
+

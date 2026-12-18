@@ -447,6 +447,666 @@ function transformGeo(
   return geo;
 }
 
+/**
+ * Compact lathed 3D botanical solid (berry, flower disk, calyx, grass spikelet, dandelion puff)
+ * with strictly outward normals and attributes matching stemBucket (position, normal, uv, color, aWindParam).
+ */
+function buildHerbLathedSolid(
+  rings: Array<{ y: number; r: number; color: THREE.Color; bump?: number }>,
+  radialSegs: number,
+  windWeight: number,
+  windPhase: number,
+): THREE.BufferGeometry {
+  const ringCount = rings.length;
+  const stride = radialSegs + 1;
+  const vertCount = ringCount * stride;
+
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const colors = new Float32Array(vertCount * 3);
+  const windParams = new Float32Array(vertCount * 2);
+
+  let vIdx = 0;
+  for (let i = 0; i < ringCount; i++) {
+    const ring = rings[i];
+    const vFrac = i / Math.max(1, ringCount - 1);
+    const bump = ring.bump ?? 1.0;
+
+    for (let j = 0; j <= radialSegs; j++) {
+      const uFrac = j / radialSegs;
+      const ang = uFrac * Math.PI * 2;
+      const rEff = bump > 1.0 && (i + j) % 2 === 0 ? ring.r * bump : ring.r;
+
+      positions[vIdx * 3] = Math.cos(ang) * rEff;
+      positions[vIdx * 3 + 1] = ring.y;
+      positions[vIdx * 3 + 2] = Math.sin(ang) * rEff;
+
+      uvs[vIdx * 2] = uFrac;
+      uvs[vIdx * 2 + 1] = vFrac;
+
+      const shade = 0.92 + 0.1 * Math.cos(ang + i * 0.6);
+      colors[vIdx * 3] = Math.min(1, ring.color.r * shade);
+      colors[vIdx * 3 + 1] = Math.min(1, ring.color.g * shade);
+      colors[vIdx * 3 + 2] = Math.min(1, ring.color.b * shade);
+
+      windParams[vIdx * 2] = windWeight;
+      windParams[vIdx * 2 + 1] = windPhase;
+      vIdx++;
+    }
+  }
+
+  const indices: number[] = [];
+  const yAscending = rings.length >= 2 && rings[rings.length - 1].y >= rings[0].y;
+  for (let i = 0; i < ringCount - 1; i++) {
+    for (let j = 0; j < radialSegs; j++) {
+      const a = i * stride + j;
+      const b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1);
+      const d = i * stride + (j + 1);
+      if (yAscending) {
+        indices.push(a, b, d, b, c, d);
+      } else {
+        indices.push(a, d, b, b, d, c);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Closed, silky 3D bi-convex petal extending along +Z from origin (6 vertices, 8 outward triangles)
+ * so petals render cleanly from top-down AND oblique views on FrontSide stem material with pure color.
+ */
+function buildHerb3DPetal(
+  length: number,
+  halfWidth: number,
+  thickness: number,
+  cupLift: number,
+  baseColor: THREE.Color,
+  tipColor: THREE.Color,
+  windWeight: number,
+  windPhase: number,
+): THREE.BufferGeometry {
+  const midZ = length * 0.56;
+  const midY = length * cupLift * 0.45;
+  const tipY = length * cupLift;
+
+  // 0: base, 1: left-mid, 2: right-mid, 3: tip, 4: top-mid ridge, 5: bottom-mid keel
+  const positions = new Float32Array([
+    0, 0, 0,
+    -halfWidth, midY + thickness * 0.25, midZ,
+    halfWidth, midY + thickness * 0.25, midZ,
+    0, tipY, length,
+    0, midY + thickness, midZ * 0.92,
+    0, midY - thickness * 0.7, midZ * 0.92,
+  ]);
+  const uvs = new Float32Array([
+    0.5, 0,
+    0, 0.55,
+    1, 0.55,
+    0.5, 1,
+    0.5, 0.52,
+    0.5, 0.52,
+  ]);
+
+  const midCol = _colorTmp.copy(baseColor).lerp(tipColor, 0.55);
+  const colors = new Float32Array([
+    baseColor.r, baseColor.g, baseColor.b,
+    midCol.r, midCol.g, midCol.b,
+    midCol.r, midCol.g, midCol.b,
+    tipColor.r, tipColor.g, tipColor.b,
+    Math.min(1, midCol.r * 1.06), Math.min(1, midCol.g * 1.06), Math.min(1, midCol.b * 1.06),
+    midCol.r * 0.86, midCol.g * 0.86, midCol.b * 0.86,
+  ]);
+
+  const windParams = new Float32Array([
+    windWeight * 0.7, windPhase,
+    windWeight * 0.9, windPhase,
+    windWeight * 0.9, windPhase,
+    windWeight, windPhase,
+    windWeight * 0.88, windPhase,
+    windWeight * 0.88, windPhase,
+  ]);
+
+  // Strictly outward CCW winding for top 4 faces and bottom 4 faces
+  const indices = [
+    // Top shell (+Y outward)
+    0, 1, 4,
+    0, 4, 2,
+    4, 1, 3,
+    4, 3, 2,
+    // Bottom shell (-Y outward)
+    0, 5, 1,
+    0, 2, 5,
+    5, 3, 1,
+    5, 2, 3,
+  ];
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Helper to assemble a petite, charming 3D blossom (calyx + button center + radiating 3D petals) */
+function pushBlossomHead(
+  centerPos: THREE.Vector3,
+  tiltPitch: number,
+  yaw: number,
+  petalCount: number,
+  petalLen: number,
+  petalHalfW: number,
+  diskRadius: number,
+  petalBaseCol: THREE.Color,
+  petalTipCol: THREE.Color,
+  diskCol: THREE.Color,
+  calyxCol: THREE.Color,
+  cupLift: number,
+  windWeight: number,
+  windPhase: number,
+  outBucket: THREE.BufferGeometry[],
+): void {
+  const headParts: THREE.BufferGeometry[] = [];
+
+  // Tiny green calyx cup + warm flower center disk
+  headParts.push(
+    buildHerbLathedSolid(
+      [
+        { y: -diskRadius * 0.9, r: diskRadius * 0.25, color: calyxCol },
+        { y: -diskRadius * 0.2, r: diskRadius * 0.85, color: calyxCol },
+        { y: diskRadius * 0.15, r: diskRadius * 1.0, color: diskCol },
+        { y: diskRadius * 0.55, r: diskRadius * 0.72, color: diskCol },
+        { y: diskRadius * 0.72, r: diskRadius * 0.18, color: diskCol },
+      ],
+      7,
+      windWeight,
+      windPhase,
+    ),
+  );
+
+  // Radiating ring of 3D petals around the floral disk
+  for (let p = 0; p < petalCount; p++) {
+    const pAz = (p / petalCount) * Math.PI * 2;
+    const petal = buildHerb3DPetal(
+      petalLen,
+      petalHalfW,
+      Math.max(0.0005, petalLen * 0.08),
+      cupLift,
+      petalBaseCol,
+      petalTipCol,
+      windWeight,
+      windPhase,
+    );
+    transformGeo(
+      petal,
+      Math.sin(pAz) * diskRadius * 0.65,
+      diskRadius * 0.05,
+      Math.cos(pAz) * diskRadius * 0.65,
+      0,
+      pAz,
+      0,
+    );
+    headParts.push(petal);
+  }
+
+  const mergedHead = mergeGeometries(headParts, false);
+  for (const g of headParts) g.dispose();
+  if (mergedHead) {
+    transformGeo(mergedHead, centerPos.x, centerPos.y, centerPos.z, tiltPitch, yaw, 0);
+    outBucket.push(mergedHead);
+  }
+}
+
+/**
+ * Adds a delicate, species-authentic inflorescence or tiny fruit Easter egg to a mature herbaceous plant.
+ * Petite scale (~0.8–2.0 cm) ensures zero impact on quadrat cover estimation while rewarding close observation.
+ */
+function attachHerbaceousBloomOrFruit(
+  bp: PlantPrototypeBlueprint,
+  px: number,
+  pz: number,
+  baseYaw: number,
+  mat: number,
+  stemColor: THREE.Color,
+  plantPhase: number,
+  rng: SeededRNG,
+  stemBucket: THREE.BufferGeometry[],
+): void {
+  const calyxCol = stemColor.clone().multiplyScalar(0.95);
+
+  switch (bp.id) {
+    case 'graminoid': {
+      // Delicate arching golden flowering grass culm with 11–14 rice-grain spikelets (禾本科圓錐花序)
+      const culmH = rng.range(bp.heightRange[0], bp.heightRange[1]) * mat * rng.range(1.08, 1.24);
+      const az = baseYaw + rng.range(0, Math.PI * 2);
+      const lean = culmH * rng.range(0.24, 0.42);
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(px, 0.002, pz),
+        new THREE.Vector3(px + Math.sin(az) * lean * 0.42, culmH * 0.62, pz + Math.cos(az) * lean * 0.42),
+        new THREE.Vector3(px + Math.sin(az) * lean, culmH, pz + Math.cos(az) * lean),
+      ]);
+      stemBucket.push(
+        buildTaperedStemGeometry(curve, 0.0014, 0.0007, 6, 4, stemColor, bp.windFlexibility * 0.9, plantPhase),
+      );
+
+      const grainBase = new THREE.Color('#C8A554');
+      const grainTip = new THREE.Color('#F2E2A4');
+      const spikeCount = rng.int(11, 14);
+      for (let s = 0; s < spikeCount; s++) {
+        const t = 0.56 + (s / (spikeCount - 1)) * 0.43;
+        const pt = curve.getPointAt(t);
+        const sAz = az + (s % 2 === 0 ? 1 : -1) * rng.range(0.45, 1.05);
+        const grainLen = rng.range(0.009, 0.013) * (1.15 - (t - 0.56) * 0.7);
+        const grainR = grainLen * 0.24;
+        const spike = buildHerbLathedSolid(
+          [
+            { y: 0, r: grainR * 0.25, color: grainBase },
+            { y: grainLen * 0.42, r: grainR, color: grainBase },
+            { y: grainLen * 0.78, r: grainR * 0.75, color: grainTip },
+            { y: grainLen, r: grainR * 0.12, color: grainTip },
+          ],
+          5,
+          bp.windFlexibility * (0.65 + 0.35 * t),
+          plantPhase + s * 0.12,
+        );
+        transformGeo(spike, pt.x, pt.y, pt.z, rng.range(0.25, 0.62), sAz, 0);
+        stemBucket.push(spike);
+      }
+      break;
+    }
+
+    case 'smallBroadleaf': {
+      // Petite 2–3 starry meadow blossoms (snow-white, sky-blue Veronica, or soft pink) rising from upper stem
+      const scapeH = rng.range(bp.heightRange[0], bp.heightRange[1]) * mat * rng.range(0.95, 1.15);
+      const toneRoll = rng.next();
+      const pBase =
+        toneRoll < 0.38
+          ? new THREE.Color('#EFF4F8')
+          : toneRoll < 0.72
+            ? new THREE.Color('#77A8EB')
+            : new THREE.Color('#F0A6C4');
+      const pTip =
+        toneRoll < 0.38
+          ? new THREE.Color('#FFFFFF')
+          : toneRoll < 0.72
+            ? new THREE.Color('#BCD8FA')
+            : new THREE.Color('#FBD4E4');
+      const eyeCol = new THREE.Color('#F4C93B');
+
+      const flowerCount = rng.int(2, 3);
+      for (let f = 0; f < flowerCount; f++) {
+        const fAz = baseYaw + f * 2.1 + rng.range(-0.35, 0.35);
+        const spread = rng.range(0.018, 0.045);
+        const h = scapeH * rng.range(0.86, 1.06);
+        const tip = new THREE.Vector3(px + Math.sin(fAz) * spread, h, pz + Math.cos(fAz) * spread);
+        const pedCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(px, h * 0.38, pz),
+          new THREE.Vector3(px + Math.sin(fAz) * spread * 0.5, h * 0.75, pz + Math.cos(fAz) * spread * 0.5),
+          tip,
+        ]);
+        stemBucket.push(
+          buildTaperedStemGeometry(pedCurve, 0.001, 0.0007, 4, 4, stemColor, bp.windFlexibility * 0.75, plantPhase + f),
+        );
+        pushBlossomHead(
+          tip,
+          rng.range(-0.22, 0.22),
+          fAz,
+          5,
+          rng.range(0.0065, 0.0085),
+          rng.range(0.003, 0.0038),
+          0.0022,
+          pBase,
+          pTip,
+          eyeCol,
+          calyxCol,
+          0.16,
+          bp.windFlexibility * 0.8,
+          plantPhase + f * 0.5,
+          stemBucket,
+        );
+      }
+      break;
+    }
+
+    case 'largeBroadleaf': {
+      // Compact glossy coral-red berry cluster OR creamy-ivory upright spadix spike nestled among cordate leaves
+      const stalkH = rng.range(bp.heightRange[0], bp.heightRange[1]) * mat * rng.range(0.82, 1.02);
+      const az = baseYaw + rng.range(0, Math.PI * 2);
+      const reach = stalkH * rng.range(0.14, 0.28);
+      const tip = new THREE.Vector3(px + Math.sin(az) * reach, stalkH, pz + Math.cos(az) * reach);
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(px, 0.004, pz),
+        new THREE.Vector3(px + Math.sin(az) * reach * 0.5, stalkH * 0.55, pz + Math.cos(az) * reach * 0.5),
+        tip,
+      ]);
+      stemBucket.push(
+        buildTaperedStemGeometry(curve, 0.0024, 0.0015, 5, 5, stemColor, bp.windFlexibility * 0.5, plantPhase),
+      );
+
+      if (rng.chance(0.55)) {
+        // Tight upright cluster of 5–7 miniature crimson-coral berries (天南星科紅果穗)
+        const bDark = new THREE.Color('#BE2620');
+        const bBright = new THREE.Color('#ED513B');
+        const berryCount = rng.int(5, 7);
+        for (let b = 0; b < berryCount; b++) {
+          const bAz = (b / berryCount) * Math.PI * 2;
+          const bY = (b / berryCount) * 0.014;
+          const bR = rng.range(0.0042, 0.0054);
+          const berry = buildHerbLathedSolid(
+            [
+              { y: -bR, r: bR * 0.25, color: bDark },
+              { y: -bR * 0.35, r: bR * 0.92, color: bDark },
+              { y: bR * 0.25, r: bR * 0.96, color: bBright },
+              { y: bR, r: bR * 0.22, color: bBright },
+            ],
+            6,
+            bp.windFlexibility * 0.55,
+            plantPhase + b * 0.2,
+          );
+          transformGeo(
+            berry,
+            tip.x + Math.sin(bAz) * bR * 0.95,
+            tip.y + bY,
+            tip.z + Math.cos(bAz) * bR * 0.95,
+            0,
+            bAz,
+            0,
+          );
+          stemBucket.push(berry);
+        }
+      } else {
+        // Creamy-ivory spadix spike with pale greenish-cream hood base
+        const spBase = new THREE.Color('#D4E0AE');
+        const spTop = new THREE.Color('#FAF6E4');
+        const spadix = buildHerbLathedSolid(
+          [
+            { y: 0, r: 0.0032, color: spBase },
+            { y: 0.008, r: 0.0052, color: spBase },
+            { y: 0.022, r: 0.0046, color: spTop, bump: 1.06 },
+            { y: 0.034, r: 0.0034, color: spTop, bump: 1.05 },
+            { y: 0.041, r: 0.001, color: spTop },
+          ],
+          7,
+          bp.windFlexibility * 0.55,
+          plantPhase,
+        );
+        transformGeo(spadix, tip.x, tip.y, tip.z, rng.range(-0.15, 0.15), az, 0);
+        stemBucket.push(spadix);
+      }
+      break;
+    }
+
+    case 'prostrateCreeper': {
+      // Wild Snakeberry (蛇莓小紅果) OR petite yellow Oxalis / white clover flower peeking above the mat
+      const count = rng.int(1, 2);
+      const isBerry = rng.chance(0.55);
+      for (let i = 0; i < count; i++) {
+        const az = baseYaw + i * 2.5 + rng.range(-0.6, 0.6);
+        const dist = rng.range(0.035, 0.1);
+        const h = rng.range(0.028, 0.048);
+        const fx = px + Math.sin(az) * dist;
+        const fz = pz + Math.cos(az) * dist;
+        const stalk = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(fx, 0.005, fz),
+          new THREE.Vector3(fx + rng.range(-0.006, 0.006), h * 0.6, fz + rng.range(-0.006, 0.006)),
+          new THREE.Vector3(fx, h, fz),
+        ]);
+        stemBucket.push(
+          buildTaperedStemGeometry(stalk, 0.001, 0.0008, 3, 4, stemColor, bp.windFlexibility * 0.5, plantPhase + i),
+        );
+
+        if (isBerry) {
+          // Miniature crimson-red Snakeberry (Duchesnea indica 蛇莓) with bumpy achene surface
+          const r = rng.range(0.0065, 0.0082);
+          const redDark = new THREE.Color('#B81D20');
+          const redBright = new THREE.Color('#ED3B32');
+          const berry = buildHerbLathedSolid(
+            [
+              { y: -r * 0.55, r: r * 0.9, color: calyxCol, bump: 1.18 },
+              { y: -r * 0.35, r: r * 0.85, color: redDark, bump: 1.1 },
+              { y: r * 0.15, r: r * 1.0, color: redBright, bump: 1.12 },
+              { y: r * 0.72, r: r * 0.72, color: redBright, bump: 1.1 },
+              { y: r * 1.05, r: r * 0.18, color: redDark },
+            ],
+            8,
+            bp.windFlexibility * 0.55,
+            plantPhase + i * 0.4,
+          );
+          transformGeo(berry, fx, h + r * 0.45, fz, rng.range(-0.18, 0.18), az, 0);
+          stemBucket.push(berry);
+        } else {
+          // Tiny sunny yellow woodsorrel (黃花酢漿草) or snowy white blossom
+          const isYellow = rng.chance(0.55);
+          pushBlossomHead(
+            new THREE.Vector3(fx, h, fz),
+            rng.range(-0.18, 0.18),
+            az,
+            5,
+            rng.range(0.0065, 0.008),
+            rng.range(0.0036, 0.0044),
+            0.0022,
+            isYellow ? new THREE.Color('#E8B61A') : new THREE.Color('#EEF2EC'),
+            isYellow ? new THREE.Color('#FFE45C') : new THREE.Color('#FFFFFF'),
+            new THREE.Color('#F2B824'),
+            calyxCol,
+            0.22,
+            bp.windFlexibility * 0.65,
+            plantPhase + i * 0.4,
+            stemBucket,
+          );
+        }
+      }
+      break;
+    }
+
+    case 'palmateLobed': {
+      // 1–2 delicate mountain wildflowers (violet-lavender Geranium or buttercup-yellow Ranunculus)
+      const isViolet = rng.chance(0.58);
+      const pBase = isViolet ? new THREE.Color('#8F62D4') : new THREE.Color('#E5B11A');
+      const pTip = isViolet ? new THREE.Color('#CBB0F7') : new THREE.Color('#FFE466');
+      const centerCol = isViolet ? new THREE.Color('#F7D856') : new THREE.Color('#C47F12');
+      const count = rng.int(1, 2);
+
+      for (let i = 0; i < count; i++) {
+        const az = baseYaw + i * 2.4 + rng.range(-0.4, 0.4);
+        const h = rng.range(bp.heightRange[0], bp.heightRange[1]) * mat * rng.range(1.02, 1.2);
+        const reach = h * rng.range(0.26, 0.48);
+        const tip = new THREE.Vector3(px + Math.sin(az) * reach, h, pz + Math.cos(az) * reach);
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(px, 0.003, pz),
+          new THREE.Vector3(px + Math.sin(az) * reach * 0.5, h * 0.68, pz + Math.cos(az) * reach * 0.5),
+          tip,
+        ]);
+        stemBucket.push(
+          buildTaperedStemGeometry(curve, 0.0014, 0.0009, 4, 4, stemColor, bp.windFlexibility * 0.75, plantPhase + i),
+        );
+        pushBlossomHead(
+          tip,
+          rng.range(-0.2, 0.2),
+          az,
+          5,
+          rng.range(0.0085, 0.0105),
+          rng.range(0.0046, 0.0058),
+          0.0028,
+          pBase,
+          pTip,
+          centerCol,
+          calyxCol,
+          0.26,
+          bp.windFlexibility * 0.85,
+          plantPhase + i * 0.5,
+          stemBucket,
+        );
+      }
+      break;
+    }
+
+    case 'pinnateLobed': {
+      // Golden aster head OR nodding coral-orange Crassocephalum (昭和草) tasselflower rising above stem
+      const h = rng.range(bp.heightRange[0], bp.heightRange[1]) * mat * rng.range(1.06, 1.24);
+      const az = baseYaw + rng.range(0, Math.PI * 2);
+      const reach = h * rng.range(0.14, 0.28);
+      const tip = new THREE.Vector3(px + Math.sin(az) * reach, h, pz + Math.cos(az) * reach);
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(px, 0.004, pz),
+        new THREE.Vector3(px + Math.sin(az) * reach * 0.45, h * 0.6, pz + Math.cos(az) * reach * 0.45),
+        tip,
+      ]);
+      stemBucket.push(
+        buildTaperedStemGeometry(curve, 0.0016, 0.001, 5, 4, stemColor, bp.windFlexibility * 0.7, plantPhase),
+      );
+
+      if (rng.chance(0.5)) {
+        // Nodding coral-orange tasselflower (昭和草)
+        const bractCol = new THREE.Color('#53783A');
+        const coralBase = new THREE.Color('#CF4B22');
+        const coralTip = new THREE.Color('#F5893D');
+        const tassel = buildHerbLathedSolid(
+          [
+            { y: 0, r: 0.0018, color: bractCol },
+            { y: 0.007, r: 0.0046, color: bractCol },
+            { y: 0.011, r: 0.0048, color: bractCol },
+            { y: 0.013, r: 0.0056, color: coralBase, bump: 1.15 },
+            { y: 0.017, r: 0.0068, color: coralTip, bump: 1.18 },
+            { y: 0.019, r: 0.0022, color: coralTip },
+          ],
+          8,
+          bp.windFlexibility * 0.8,
+          plantPhase,
+        );
+        transformGeo(tassel, tip.x, tip.y, tip.z, rng.range(0.55, 0.95), az, 0);
+        stemBucket.push(tassel);
+      } else {
+        // Crisp golden composite flower head (10 narrow ray florets)
+        pushBlossomHead(
+          tip,
+          rng.range(-0.18, 0.18),
+          az,
+          10,
+          rng.range(0.008, 0.0095),
+          0.0022,
+          0.0036,
+          new THREE.Color('#E8AF16'),
+          new THREE.Color('#FFE45A'),
+          new THREE.Color('#C97E12'),
+          calyxCol,
+          0.14,
+          bp.windFlexibility * 0.8,
+          plantPhase,
+          stemBucket,
+        );
+      }
+      break;
+    }
+
+    case 'pinnateCompound': {
+      // Crisp Bidens-style mini daisy flower (white ray florets + warm gold button disk)
+      const count = rng.int(1, 2);
+      for (let i = 0; i < count; i++) {
+        const az = baseYaw + i * 2.6 + rng.range(-0.4, 0.4);
+        const h = rng.range(bp.heightRange[0], bp.heightRange[1]) * mat * rng.range(1.0, 1.18);
+        const reach = h * rng.range(0.28, 0.5);
+        const tip = new THREE.Vector3(px + Math.sin(az) * reach, h, pz + Math.cos(az) * reach);
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(px, 0.004, pz),
+          new THREE.Vector3(px + Math.sin(az) * reach * 0.5, h * 0.65, pz + Math.cos(az) * reach * 0.5),
+          tip,
+        ]);
+        stemBucket.push(
+          buildTaperedStemGeometry(curve, 0.0014, 0.0008, 5, 4, stemColor, bp.windFlexibility * 0.85, plantPhase + i),
+        );
+        pushBlossomHead(
+          tip,
+          rng.range(-0.2, 0.2),
+          az,
+          7,
+          rng.range(0.0075, 0.0095),
+          0.0028,
+          0.0034,
+          new THREE.Color('#F0F2EC'),
+          new THREE.Color('#FFFFFF'),
+          new THREE.Color('#E8A61E'),
+          calyxCol,
+          0.12,
+          bp.windFlexibility * 0.9,
+          plantPhase + i * 0.5,
+          stemBucket,
+        );
+      }
+      break;
+    }
+
+    case 'basalRosette': {
+      // Classic leafless scape rising from center of ground rosette: golden dandelion bloom OR white seed puff!
+      const scapeH = rng.range(0.085, 0.135) * mat;
+      const az = baseYaw + rng.range(0, Math.PI * 2);
+      const lean = scapeH * rng.range(0.12, 0.26);
+      const tip = new THREE.Vector3(px + Math.sin(az) * lean, scapeH, pz + Math.cos(az) * lean);
+      const scape = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(px, 0.006, pz),
+        new THREE.Vector3(px + Math.sin(az) * lean * 0.4, scapeH * 0.56, pz + Math.cos(az) * lean * 0.4),
+        tip,
+      ]);
+      stemBucket.push(
+        buildTaperedStemGeometry(scape, 0.0018, 0.0013, 5, 4, stemColor, bp.windFlexibility * 0.85, plantPhase),
+      );
+
+      if (rng.chance(0.62)) {
+        // Radiant golden dandelion flower head (12 ray petals + warm orange-gold button)
+        pushBlossomHead(
+          tip,
+          rng.range(-0.16, 0.16),
+          az,
+          12,
+          rng.range(0.0085, 0.0105),
+          0.0022,
+          0.0042,
+          new THREE.Color('#E6A812'),
+          new THREE.Color('#FFE34E'),
+          new THREE.Color('#D98C0E'),
+          calyxCol,
+          0.22,
+          bp.windFlexibility * 0.95,
+          plantPhase,
+          stemBucket,
+        );
+      } else {
+        // Iconic pale creamy-white dandelion seed puffball (蒲公英絨球)
+        const r = rng.range(0.0095, 0.0115);
+        const puffInner = new THREE.Color('#DCDAD0');
+        const puffOuter = new THREE.Color('#FAF9F2');
+        const puff = buildHerbLathedSolid(
+          [
+            { y: -r, r: r * 0.25, color: calyxCol },
+            { y: -r * 0.65, r: r * 0.82, color: puffInner, bump: 1.15 },
+            { y: 0, r: r * 1.0, color: puffOuter, bump: 1.18 },
+            { y: r * 0.65, r: r * 0.82, color: puffOuter, bump: 1.15 },
+            { y: r, r: r * 0.22, color: puffOuter },
+          ],
+          10,
+          bp.windFlexibility * 0.95,
+          plantPhase,
+        );
+        transformGeo(puff, tip.x, tip.y + r * 0.72, tip.z, 0, az, 0);
+        stemBucket.push(puff);
+      }
+      break;
+    }
+  }
+}
+
 /** Shifts a hex color slightly per individual plant for natural biological chlorophyll variation */
 function createIndividualPalette(
   bp: PlantPrototypeBlueprint,
@@ -475,6 +1135,7 @@ function buildIndividualPlantParts(
   placement: SpatialPlantPlacement,
   leafBucket: THREE.BufferGeometry[],
   stemBucket: THREE.BufferGeometry[],
+  hasBloomEasterEgg = false,
 ): void {
   const rng = new SeededRNG(placement.seed);
   const mat = placement.maturity;
@@ -1102,6 +1763,21 @@ function buildIndividualPlantParts(
       break;
     }
   }
+
+  // Optional rare botanical inflorescence / fruit Easter egg for mature individuals
+  if (hasBloomEasterEgg) {
+    attachHerbaceousBloomOrFruit(
+      bp,
+      px,
+      pz,
+      baseYaw,
+      mat,
+      palette.stem,
+      plantPhase,
+      rng.fork(77),
+      stemBucket,
+    );
+  }
 }
 
 /**
@@ -1111,6 +1787,7 @@ function buildIndividualPlantParts(
 export function buildSpeciesCohortGeometry(
   prototypeId: PlantPrototypeId,
   placements: SpatialPlantPlacement[],
+  bloomOptions?: { enabled: boolean; seed: number },
 ): {
   leafGeometry: THREE.BufferGeometry;
   stemGeometry: THREE.BufferGeometry | null;
@@ -1119,8 +1796,24 @@ export function buildSpeciesCohortGeometry(
   const leafParts: THREE.BufferGeometry[] = [];
   const stemParts: THREE.BufferGeometry[] = [];
 
-  for (const placement of placements) {
-    buildIndividualPlantParts(bp, placement, leafParts, stemParts);
+  // If this species rolled the bloom/fruit Easter egg, sparsely tag mature individuals (~5–12)
+  const bloomSet = new Set<number>();
+  if (bloomOptions?.enabled && placements.length > 0) {
+    const bRng = new SeededRNG(bloomOptions.seed);
+    const baseCount = bRng.int(5, 10);
+    const scaledCount = Math.min(12, Math.max(baseCount, Math.round(placements.length * 0.28)));
+    const maxBlooms = Math.min(placements.length, scaledCount);
+    const matureIndices: number[] = [];
+    for (let i = 0; i < placements.length; i++) {
+      if (placements[i].maturity >= 0.72) matureIndices.push(i);
+    }
+    const candidates = matureIndices.length >= maxBlooms ? matureIndices : placements.map((_, i) => i);
+    const picked = bRng.shuffle(candidates).slice(0, maxBlooms);
+    for (const idx of picked) bloomSet.add(idx);
+  }
+
+  for (let i = 0; i < placements.length; i++) {
+    buildIndividualPlantParts(bp, placements[i], leafParts, stemParts, bloomSet.has(i));
   }
 
   let leafGeometry: THREE.BufferGeometry;

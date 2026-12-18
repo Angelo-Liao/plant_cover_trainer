@@ -725,7 +725,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
                             {t.individualsUnit(sp.individualCount)}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[13px] text-[#68756E] truncate">
+                        <p className="mt-0.5 text-[13px] leading-snug text-[#68756E]">
                           {protoText.traits}
                         </p>
 

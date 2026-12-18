@@ -102,7 +102,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
     requestAnimationFrame(() => {
       const engine = getSharedCoverageEngine();
       const synthHerb = engine.runSyntheticBenchmarks(1024);
-      const synthCanopy = engine.runCanopySyntheticBenchmarks(1024, 768);
+      const synthCanopy = engine.runCanopySyntheticBenchmarks(1024, 1024);
       const conv =
         trainingMode === 'canopy'
           ? canopyData

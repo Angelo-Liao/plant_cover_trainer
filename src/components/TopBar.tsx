@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Globe } from 'lucide-react';
+import { BookOpen, Globe, Volume2, VolumeX } from 'lucide-react';
 import type { TranslationDictionary } from '../i18n/translations';
 import type { Language, TrainingMode } from '../types/plant';
 
@@ -7,8 +7,10 @@ interface TopBarProps {
   language: Language;
   trainingMode: TrainingMode;
   aboutOpen: boolean;
+  ambientSoundEnabled: boolean;
   onTrainingModeChange: (mode: TrainingMode) => void;
   onToggleAbout: () => void;
+  onToggleAmbientSound: () => void;
   onToggleLanguage: () => void;
   t: TranslationDictionary;
 }
@@ -16,8 +18,10 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   trainingMode,
   aboutOpen,
+  ambientSoundEnabled,
   onTrainingModeChange,
   onToggleAbout,
+  onToggleAmbientSound,
   onToggleLanguage,
   t,
 }) => {
@@ -58,8 +62,27 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
       </nav>
 
-      {/* Zone 3: Utilities (About + Language Switch) */}
+      {/* Zone 3: Utilities (Ambient Nature Sound + About + Language Switch) */}
       <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onToggleAmbientSound}
+          aria-pressed={ambientSoundEnabled}
+          aria-label={ambientSoundEnabled ? t.ambientTooltipOn : t.ambientTooltipOff}
+          title={ambientSoundEnabled ? t.ambientTooltipOn : t.ambientTooltipOff}
+          className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors shrink-0 cursor-pointer ${
+            ambientSoundEnabled
+              ? 'border-[#2D6A4F] bg-[#2D6A4F]/10 text-[#1D4734] hover:bg-[#2D6A4F]/16'
+              : 'border-[#E0DDD4] bg-[#F8F7F3] text-[#4D5952] hover:border-[#C8C4B8] hover:bg-[#EFECE4] hover:text-[#1C2420]'
+          }`}
+        >
+          {ambientSoundEnabled ? (
+            <Volume2 className="h-4 w-4 text-[#2D6A4F]" />
+          ) : (
+            <VolumeX className="h-4 w-4 text-[#68756E]" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={onToggleAbout}

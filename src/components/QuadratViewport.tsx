@@ -799,30 +799,36 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
       {/* Dedicated isolated WebGL canvas mount */}
       <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
-      {/* Minimal top-left scale & rest-pose info (clean unboxed text, zero static pills) */}
+      {/* Minimal top-left scale & rest-pose info */}
       <div className="pointer-events-none absolute top-3.5 left-4 z-10 flex flex-col gap-1">
-        <span className="inline-block w-fit rounded bg-white/90 px-2.5 py-1 text-xs font-medium text-[#1C2420] shadow-xs border border-[#E0DDD4]">
+        <span className="inline-block w-fit rounded-lg border border-white/75 bg-white/76 px-2.5 py-1 text-xs font-medium text-[#1C2420] shadow-[0_4px_14px_-4px_rgba(18,32,24,0.14),inset_0_1px_0_rgba(255,255,255,0.92)] ring-1 ring-[#1C2420]/[0.05] backdrop-blur-lg backdrop-saturate-150">
           {t.quadratScaleLabel}
         </span>
         {isSubmitted && (
-          <span className="inline-block w-fit rounded bg-[#2D6A4F]/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-xs">
+          <span className="inline-block w-fit rounded-lg bg-[#2D6A4F]/90 px-2.5 py-1 text-[11px] font-medium text-white shadow-xs backdrop-blur-md">
             {t.restPoseNotice}
           </span>
         )}
       </div>
 
-      {/* Unified bottom ergonomic control dock (zero backdrop-filter over WebGL) */}
+      {/* Unified bottom ergonomic control dock (Liquid Glass translucent surface) */}
       <div className="pointer-events-none absolute right-3 bottom-3 left-3 z-10 flex justify-center">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border border-[#D8D4C9] bg-[#FFFFFF]/95 px-3 py-2 shadow-sm">
+        <div className="pointer-events-auto relative flex flex-wrap items-center justify-center gap-2 overflow-hidden rounded-2xl border border-white/75 bg-gradient-to-b from-white/84 via-white/72 to-white/64 px-3 py-2 shadow-[0_10px_30px_-8px_rgba(18,32,24,0.22),0_2px_6px_rgba(18,32,24,0.08),inset_0_1.5px_1px_rgba(255,255,255,0.95),inset_0_-1px_1px_rgba(18,32,24,0.07)] ring-1 ring-[#1C2420]/[0.06] backdrop-blur-xl backdrop-saturate-180">
+          {/* Subtle top specular glass glint */}
+          <div
+            className="pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white to-transparent opacity-90"
+            aria-hidden="true"
+          />
+
           {/* Camera presets */}
-          <div className="flex items-center gap-1 rounded-lg bg-[#F2F0E9] p-0.5">
+          <div className="flex items-center gap-1 rounded-xl bg-[#1C2420]/[0.065] p-0.5 shadow-[inset_0_1px_2px_rgba(18,32,24,0.06)]">
             <button
               type="button"
               onClick={() => handlePreset('topDown')}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activePreset === 'topDown'
-                  ? 'bg-white text-[#1C2420] shadow-xs'
-                  : 'text-[#4D5952] hover:text-[#1C2420]'
+                  ? 'bg-white/90 text-[#1C2420] shadow-[0_1px_3px_rgba(18,32,24,0.12),inset_0_1px_0_rgba(255,255,255,0.98)]'
+                  : 'text-[#2C3731]/80 hover:bg-white/40 hover:text-[#1C2420]'
               }`}
             >
               <ArrowDownToDot className="h-3.5 w-3.5" />
@@ -831,10 +837,10 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
             <button
               type="button"
               onClick={() => handlePreset('oblique')}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activePreset === 'oblique'
-                  ? 'bg-white text-[#1C2420] shadow-xs'
-                  : 'text-[#4D5952] hover:text-[#1C2420]'
+                  ? 'bg-white/90 text-[#1C2420] shadow-[0_1px_3px_rgba(18,32,24,0.12),inset_0_1px_0_rgba(255,255,255,0.98)]'
+                  : 'text-[#2C3731]/80 hover:bg-white/40 hover:text-[#1C2420]'
               }`}
             >
               <Compass className="h-3.5 w-3.5" />
@@ -843,10 +849,10 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
             <button
               type="button"
               onClick={() => handlePreset('lowAngle')}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activePreset === 'lowAngle'
-                  ? 'bg-white text-[#1C2420] shadow-xs'
-                  : 'text-[#4D5952] hover:text-[#1C2420]'
+                  ? 'bg-white/90 text-[#1C2420] shadow-[0_1px_3px_rgba(18,32,24,0.12),inset_0_1px_0_rgba(255,255,255,0.98)]'
+                  : 'text-[#2C3731]/80 hover:bg-white/40 hover:text-[#1C2420]'
               }`}
             >
               <Eye className="h-3.5 w-3.5" />
@@ -856,16 +862,16 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
               type="button"
               onClick={() => handlePreset('reset')}
               title={t.cameraReset}
-              className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-[#4D5952] transition-colors hover:bg-white/70 hover:text-[#1C2420] whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-[#2C3731]/80 transition-all hover:bg-white/55 hover:text-[#1C2420] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="hidden h-5 w-px bg-[#E0DDD4] sm:block" />
+          <div className="hidden h-5 w-px bg-[#1C2420]/12 sm:block" />
 
           {/* Display mode selector (Natural / Silhouette / Species Color) */}
-          <div className="flex items-center gap-1 rounded-lg bg-[#F2F0E9] p-0.5">
+          <div className="flex items-center gap-1 rounded-xl bg-[#1C2420]/[0.065] p-0.5 shadow-[inset_0_1px_2px_rgba(18,32,24,0.06)]">
             {(
               [
                 ['natural', t.modeNatural],
@@ -877,10 +883,10 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
                 key={mode}
                 type="button"
                 onClick={() => onDisplayModeChange(mode)}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   displayMode === mode
-                    ? 'bg-[#2D6A4F] text-white shadow-xs'
-                    : 'text-[#4D5952] hover:text-[#1C2420]'
+                    ? 'bg-[#2D6A4F]/92 text-white shadow-[0_1px_4px_rgba(45,106,79,0.32),inset_0_1px_0_rgba(255,255,255,0.22)]'
+                    : 'text-[#2C3731]/80 hover:bg-white/40 hover:text-[#1C2420]'
                 }`}
               >
                 {label}
@@ -888,19 +894,19 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
             ))}
           </div>
 
-          <div className="hidden h-5 w-px bg-[#E0DDD4] sm:block" />
+          <div className="hidden h-5 w-px bg-[#1C2420]/12 sm:block" />
 
           {/* Wind animation toggle */}
           <button
             type="button"
             onClick={onBreezeToggle}
             disabled={isSubmitted}
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
               isSubmitted
-                ? 'cursor-not-allowed border-[#E0DDD4] bg-[#F5F4EF] text-[#98A29C]'
+                ? 'cursor-not-allowed border-white/50 bg-white/40 text-[#7A857F]'
                 : breezeEnabled
-                  ? 'cursor-pointer border-[#2D6A4F]/30 bg-[#2D6A4F]/10 text-[#2D6A4F]'
-                  : 'cursor-pointer border-[#E0DDD4] bg-white text-[#4D5952] hover:text-[#1C2420]'
+                  ? 'cursor-pointer border-[#2D6A4F]/30 bg-[#2D6A4F]/14 text-[#1E4F3A] shadow-[inset_0_1px_0_rgba(255,255,255,0.55)] hover:bg-[#2D6A4F]/20'
+                  : 'cursor-pointer border-white/75 bg-white/60 text-[#2C3731] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] hover:bg-white/82 hover:text-[#1C2420]'
             }`}
           >
             <Wind className="h-3.5 w-3.5" />
@@ -912,10 +918,10 @@ export const QuadratViewport: React.FC<QuadratViewportProps> = ({
             <button
               type="button"
               onClick={onToggleGrid10x10}
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 showGrid10x10
-                  ? 'border-[#2D6A4F] bg-[#2D6A4F] text-white'
-                  : 'border-[#E0DDD4] bg-white text-[#4D5952] hover:text-[#1C2420]'
+                  ? 'border-[#2D6A4F] bg-[#2D6A4F]/92 text-white shadow-[0_1px_4px_rgba(45,106,79,0.32),inset_0_1px_0_rgba(255,255,255,0.22)]'
+                  : 'border-white/75 bg-white/60 text-[#2C3731] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] hover:bg-white/82 hover:text-[#1C2420]'
               }`}
             >
               <Grid3X3 className="h-3.5 w-3.5" />

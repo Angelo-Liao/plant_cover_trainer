@@ -7,6 +7,7 @@ import { CanopyViewport } from './components/CanopyViewport';
 import { QuadratViewport } from './components/QuadratViewport';
 import { TopBar } from './components/TopBar';
 import { TrainingPanel } from './components/TrainingPanel';
+import { AmbientNatureAudioEngine } from './engine/ambientAudioEngine';
 import {
   disposeCanopyScene,
   generateCanopyScene,
@@ -18,6 +19,7 @@ import {
   generateHerbaceousScene,
 } from './engine/sceneGenerator';
 import { TRANSLATIONS } from './i18n/translations';
+import { finishBootLoader, setBootProgress } from './utils/bootLoader';
 import type {
   AnalysisViewMode,
   CanopyEstimateFeedback,
@@ -59,10 +61,13 @@ export default function App() {
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>('natural');
   const [breezeEnabled, setBreezeEnabled] = useState<boolean>(true);
+  const [ambientSoundEnabled, setAmbientSoundEnabled] = useState<boolean>(false);
 
   const [sceneData, setSceneData] = useState<GeneratedQuadratScene | null>(null);
   const [canopyData, setCanopyData] = useState<GeneratedCanopyScene | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [loadingProgress, setLoadingProgress] = useState<number>(0);
+  const [loadingStage, setLoadingStage] = useState<string>('');
 
   // Estimation & review states per mode
   const [estimates, setEstimates] = useState<Record<number, number>>({});
@@ -78,6 +83,9 @@ export default function App() {
 
   const sceneRef = useRef<GeneratedQuadratScene | null>(null);
   const canopyRef = useRef<GeneratedCanopyScene | null>(null);
+  const audioEngineRef = useRef<AmbientNatureAudioEngine | null>(null);
+  const bootCompletedRef = useRef<boolean>(false);
+  const genTokenRef = useRef<number>(0);
   const t = TRANSLATIONS[language];
 
   const activeDifficulty = trainingMode === 'canopy' ? canopyDifficulty : herbDifficulty;
@@ -92,29 +100,65 @@ export default function App() {
       sliderTarget: number,
       explicitSeed?: number,
     ) => {
-      setIsGenerating(true);
+      const token = ++genTokenRef.current;
+      const isInitialBoot = !bootCompletedRef.current;
+      if (isInitialBoot) {
+        setBootProgress(80, '正在生成初始練習樣區…');
+      } else {
+        setIsGenerating(true);
+        setLoadingProgress(24);
+        setLoadingStage('herb');
+      }
+
       const seed = explicitSeed ?? createRandomSeed();
       const effectiveTarget = resolveEffectiveTarget(mode, sliderTarget, seed);
 
+      // Double rAF guarantees the progress card paints visibly before synchronous WebGL work runs
       requestAnimationFrame(() => {
-        const nextScene = generateHerbaceousScene(diff, effectiveTarget, seed);
-        const prev = sceneRef.current;
-        sceneRef.current = nextScene;
-        setSceneData(nextScene);
+        if (genTokenRef.current !== token) return;
+        if (!isInitialBoot) setLoadingProgress(52);
+        requestAnimationFrame(() => {
+          if (genTokenRef.current !== token) return;
+          try {
+            const nextScene = generateHerbaceousScene(diff, effectiveTarget, seed);
+            if (genTokenRef.current !== token) {
+              disposeQuadratScene(nextScene);
+              return;
+            }
+            const prev = sceneRef.current;
+            sceneRef.current = nextScene;
+            setSceneData(nextScene);
 
-        const initialEstimates: Record<number, number> = {};
-        for (const sp of nextScene.species) {
-          initialEstimates[sp.index] = 0;
-        }
-        setEstimates(initialEstimates);
-        setHerbSubmitted(false);
-        setAnalysisView('scene3d');
-        setIsolatedSpeciesIndex(null);
-        setIsGenerating(false);
+            const initialEstimates: Record<number, number> = {};
+            for (const sp of nextScene.species) {
+              initialEstimates[sp.index] = 0;
+            }
+            setEstimates(initialEstimates);
+            setHerbSubmitted(false);
+            setAnalysisView('scene3d');
+            setIsolatedSpeciesIndex(null);
 
-        if (prev) {
-          requestAnimationFrame(() => disposeQuadratScene(prev));
-        }
+            if (prev) {
+              requestAnimationFrame(() => disposeQuadratScene(prev));
+            }
+          } catch (err) {
+            console.error('Failed to generate herbaceous scene:', err);
+          } finally {
+            if (isInitialBoot) {
+              bootCompletedRef.current = true;
+              finishBootLoader('準備完成');
+              setIsGenerating(false);
+            } else if (genTokenRef.current === token) {
+              setLoadingProgress(100);
+              setLoadingStage('ready');
+              window.setTimeout(() => {
+                if (genTokenRef.current === token) {
+                  setIsGenerating(false);
+                }
+              }, 150);
+            }
+          }
+        });
       });
     },
     [],
@@ -127,24 +171,51 @@ export default function App() {
       sliderTarget: number,
       explicitSeed?: number,
     ) => {
+      const token = ++genTokenRef.current;
       setIsGenerating(true);
+      setLoadingProgress(18);
+      setLoadingStage('canopy');
+
       const seed = explicitSeed ?? createRandomSeed();
       const effectiveTarget = resolveEffectiveTarget(mode, sliderTarget, seed);
 
+      // Double rAF guarantees the botanical progress bar paints before synchronous 3D tree & texture work
       requestAnimationFrame(() => {
-        const nextCanopy = generateCanopyScene(diff, effectiveTarget, seed);
-        const prev = canopyRef.current;
-        canopyRef.current = nextCanopy;
-        setCanopyData(nextCanopy);
+        if (genTokenRef.current !== token) return;
+        setLoadingProgress(46);
+        requestAnimationFrame(() => {
+          if (genTokenRef.current !== token) return;
+          try {
+            const nextCanopy = generateCanopyScene(diff, effectiveTarget, seed);
+            if (genTokenRef.current !== token) {
+              disposeCanopyScene(nextCanopy);
+              return;
+            }
+            const prev = canopyRef.current;
+            canopyRef.current = nextCanopy;
+            setCanopyData(nextCanopy);
 
-        setCanopyEstimate(0);
-        setCanopySubmitted(false);
-        setAnalysisView('scene3d');
-        setIsGenerating(false);
+            setCanopyEstimate(0);
+            setCanopySubmitted(false);
+            setAnalysisView('scene3d');
 
-        if (prev) {
-          requestAnimationFrame(() => disposeCanopyScene(prev));
-        }
+            if (prev) {
+              requestAnimationFrame(() => disposeCanopyScene(prev));
+            }
+          } catch (err) {
+            console.error('Failed to generate canopy scene:', err);
+          } finally {
+            if (genTokenRef.current === token) {
+              setLoadingProgress(100);
+              setLoadingStage('ready');
+              window.setTimeout(() => {
+                if (genTokenRef.current === token) {
+                  setIsGenerating(false);
+                }
+              }, 160);
+            }
+          }
+        });
       });
     },
     [],
@@ -152,8 +223,11 @@ export default function App() {
 
   // Generate initial blind-random practice quadrat immediately on load (zero-login instant start)
   useEffect(() => {
+    audioEngineRef.current = new AmbientNatureAudioEngine();
     generateNewHerbaceous(2, 'random', 50, 284619);
     return () => {
+      audioEngineRef.current?.dispose();
+      audioEngineRef.current = null;
       disposeQuadratScene(sceneRef.current);
       sceneRef.current = null;
       disposeCanopyScene(canopyRef.current);
@@ -161,6 +235,34 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Sync procedural wind/foliage audio timbre with active mode, breeze state & cover density
+  const activeFoliageDensity =
+    trainingMode === 'canopy'
+      ? (canopyData?.analysis.canopyCover ?? 55) / 100
+      : (sceneData?.analysis.unionCover ?? 50) / 100;
+
+  useEffect(() => {
+    audioEngineRef.current?.updateSceneState({
+      mode: trainingMode,
+      breezeActive: breezeEnabled && !isSubmitted,
+      foliageDensity: activeFoliageDensity,
+    });
+  }, [trainingMode, breezeEnabled, isSubmitted, activeFoliageDensity]);
+
+  const handleToggleAmbientSound = () => {
+    const next = !ambientSoundEnabled;
+    setAmbientSoundEnabled(next);
+    if (!audioEngineRef.current) {
+      audioEngineRef.current = new AmbientNatureAudioEngine();
+    }
+    audioEngineRef.current.updateSceneState({
+      mode: trainingMode,
+      breezeActive: breezeEnabled && !isSubmitted,
+      foliageDensity: activeFoliageDensity,
+    });
+    void audioEngineRef.current.setEnabled(next);
+  };
 
   const handleTrainingModeChange = (nextMode: TrainingMode) => {
     setAboutOpen(false);
@@ -317,8 +419,10 @@ export default function App() {
         language={language}
         trainingMode={trainingMode}
         aboutOpen={aboutOpen}
+        ambientSoundEnabled={ambientSoundEnabled}
         onTrainingModeChange={handleTrainingModeChange}
         onToggleAbout={() => setAboutOpen((v) => !v)}
+        onToggleAmbientSound={handleToggleAmbientSound}
         onToggleLanguage={() => setLanguage((l) => (l === 'zh-TW' ? 'en' : 'zh-TW'))}
         t={t}
       />
@@ -490,11 +594,61 @@ export default function App() {
                 />
               )}
 
-              {/* Subtle loading veil during scene generation */}
+              {/* Frosted botanical loading veil with progress bar & percentage during scene generation */}
               {isGenerating && (
-                <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#F5F4EF]/65">
-                  <div className="rounded-lg border border-[#D8D4C9] bg-white px-4 py-2.5 text-sm font-medium text-[#1C2420] shadow-sm">
-                    {trainingMode === 'canopy' ? t.generatingCanopy : t.generatingScene}
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#F5F4EF]/60 backdrop-blur-[3px]"
+                >
+                  <div className="w-[272px] rounded-2xl border border-white/80 bg-white/86 px-5 py-4 shadow-[0_12px_32px_-8px_rgba(18,32,24,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] ring-1 ring-[#1C2420]/[0.06] backdrop-blur-xl">
+                    <div className="flex items-center gap-3.5">
+                      <div className="relative flex h-11 w-11 shrink-0 items-center justify-center" aria-hidden="true">
+                        <svg width="44" height="44" viewBox="0 0 48 48" fill="none">
+                          <rect x="4" y="4" width="40" height="40" rx="9" stroke="#E0DDD4" strokeWidth="1.5" />
+                          <circle cx="24" cy="24" r="14" stroke="#E8E5DC" strokeWidth="1.5" />
+                          <path
+                            className="animate-botanical-ring"
+                            d="M24 10 A14 14 0 0 1 38 24"
+                            stroke="#2D6A4F"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                          />
+                          <g className="animate-botanical-leaf">
+                            <path
+                              d="M24 31 C24 24 28 19 32 17 C31 22 28 28 24 31 Z"
+                              fill="#2D6A4F"
+                              fillOpacity="0.9"
+                            />
+                            <path
+                              d="M24 31 C24 26 21 22 17 20 C18 24 20 28 24 31 Z"
+                              fill="#529972"
+                              fillOpacity="0.85"
+                            />
+                          </g>
+                        </svg>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-[#1C2420]">
+                            {loadingStage === 'ready'
+                              ? t.generatingReady
+                              : loadingStage === 'canopy'
+                                ? t.generatingCanopy
+                                : t.generatingScene}
+                          </span>
+                          <span className="font-mono-tabular shrink-0 text-xs font-semibold text-[#2D6A4F]">
+                            {loadingProgress}%
+                          </span>
+                        </div>
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#E0DDD4]">
+                          <div
+                            className="h-full w-full origin-left rounded-full bg-[#2D6A4F] transition-transform duration-200 ease-out"
+                            style={{ transform: `scaleX(${Math.max(0.06, loadingProgress / 100)})` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}

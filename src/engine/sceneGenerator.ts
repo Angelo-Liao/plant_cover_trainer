@@ -161,6 +161,17 @@ export function generateHerbaceousScene(
     );
   });
 
+  // Botanical inflorescence / fruit Easter egg (~55% of quadrats; occasional 2nd species in diverse plots)
+  const bloomEggRng = rootRng.fork(83);
+  const bloomSpeciesSet = new Set<number>();
+  if (bloomEggRng.chance(0.55)) {
+    const shuffledIndices = bloomEggRng.shuffle(selectedPrototypes.map((_, i) => i));
+    bloomSpeciesSet.add(shuffledIndices[0]);
+    if (selectedPrototypes.length >= 3 && bloomEggRng.chance(0.25)) {
+      bloomSpeciesSet.add(shuffledIndices[1]);
+    }
+  }
+
   // Helper to build geometries for current `counts`
   const buildCohorts = (curCounts: number[]) =>
     selectedPrototypes.map((prototypeId, idx) => {
@@ -169,6 +180,9 @@ export function generateHerbaceousScene(
       const { leafGeometry, stemGeometry } = buildSpeciesCohortGeometry(
         prototypeId,
         activePlacements,
+        bloomSpeciesSet.has(idx)
+          ? { enabled: true, seed: (seed ^ (0x51f15e + idx * 97)) >>> 0 }
+          : undefined,
       );
       return {
         index: idx,

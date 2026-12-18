@@ -11,6 +11,9 @@ export interface TranslationDictionary {
   modeHerbaceous: string;
   modeCanopy: string;
   aboutBtn: string;
+  ambientBtn: string;
+  ambientTooltipOn: string;
+  ambientTooltipOff: string;
   calibrationBtn: string;
   langToggle: string;
 
@@ -32,6 +35,8 @@ export interface TranslationDictionary {
   regenerateScene: string;
   generatingScene: string;
   generatingCanopy: string;
+  generatingCalibrating: string;
+  generatingReady: string;
 
   // Viewport controls
   cameraTopDown: string;
@@ -40,6 +45,7 @@ export interface TranslationDictionary {
   cameraReset: string;
   canopyZenithView: string;
   canopyTiltInspect: string;
+  canopyRecenterView: string;
   displayModeLabel: string;
   modeNatural: string;
   modeSilhouette: string;
@@ -47,6 +53,9 @@ export interface TranslationDictionary {
   modeCanopyLayers: string;
   breezeOn: string;
   breezeOff: string;
+  canopyOrthoMaskOn: string;
+  canopyOrthoMaskOff: string;
+  canopyOrthoMaskTooltip: string;
   grid10x10On: string;
   grid10x10Off: string;
   quadratScaleLabel: string;
@@ -166,16 +175,19 @@ export interface TranslationDictionary {
 export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
   'zh-TW': {
     appTitle: 'Plant Cover Trainer',
-    modeHerbaceous: '草本樣區',
-    modeCanopy: '林下冠層',
+    modeHerbaceous: '草本',
+    modeCanopy: '樹冠',
     aboutBtn: '關於本站',
+    ambientBtn: '環境音',
+    ambientTooltipOn: '關閉自然環境風聲',
+    ambientTooltipOff: '開啟自然環境音（風吹草地與樹葉聲）',
     calibrationBtn: '精度驗證',
     langToggle: 'EN',
 
     sceneSettings: '練習設定',
     canopySettings: '練習設定',
     difficulty: '難度等級',
-    levelShort: (level) => `L${level}`,
+    levelShort: (level) => `Lv. ${level}`,
     levelDesc: {
       1: '單一植物，輪廓明確',
       2: '2–3 種植物，輕度重疊',
@@ -194,18 +206,21 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     densityRandomHint: '每次出題皆隨機決定密度，作答前不提示數值。',
     targetCoverage: '目標比例（約略值）',
     canopyTargetCoverage: '目標比例（約略值）',
-    seedLabel: '題目編號',
+    seedLabel: '種子碼',
     seedApply: '載入',
     regenerateScene: '換一題',
     generatingScene: '正在生成植群樣區…',
-    generatingCanopy: '正在生成森林冠層…',
+    generatingCanopy: '正在建構森林冠層與枝葉…',
+    generatingCalibrating: '正在校準覆蓋度與光影…',
+    generatingReady: '準備完成',
 
     cameraTopDown: '正俯視',
     cameraOblique: '斜視',
     cameraLowAngle: '低角',
     cameraReset: '重置視角',
     canopyZenithView: '垂直仰視（計算基準）',
-    canopyTiltInspect: '微傾觀察分層',
+    canopyTiltInspect: '動態觀察',
+    canopyRecenterView: '回正視角',
     displayModeLabel: '顯示模式',
     modeNatural: '自然',
     modeSilhouette: '剪影',
@@ -213,12 +228,16 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     modeCanopyLayers: '冠層分層色',
     breezeOn: '微風：開',
     breezeOff: '微風：關',
+    canopyOrthoMaskOn: '正投影彩顯：開',
+    canopyOrthoMaskOff: '正投影彩顯：關',
+    canopyOrthoMaskTooltip:
+      '僅保留 10×10 m 樣框垂直正投影範圍內的枝葉為彩色，範圍外自動轉為黑白',
     grid10x10On: '10×10 格線：開',
     grid10x10Off: '10×10 格線：關',
     quadratScaleLabel: '1.0 × 1.0 m 樣區 · 垂直投影',
-    canopyScaleLabel: '林下仰望 · 固定 4:3 視野',
+    canopyScaleLabel: '10 × 10 m 樣區 · 林下地面仰望',
     restPoseNotice: '已切換回無風靜止姿態，與 2D 投影答案完全對齊',
-    canopyTiltWarning: '目前為微傾檢視模式，估測前請切回「垂直仰視」對齊畫面範圍',
+    canopyTiltWarning: '動態觀察模式（拖曳環視完整 10×10 m 框、滾輪縮放），點「垂直仰視」或雙擊可回正',
 
     estimationTitle: '估測各植物覆蓋度',
     absoluteCoverNote: '分別估測每種植物佔樣區的百分比（可重疊，總和可超過 100%）。',
@@ -232,7 +251,8 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     sumCanExceedNote: '可超過 100%',
 
     canopyEstimationTitle: '估測天空遮蔽比例',
-    canopyEstimationNote: '估測畫面中被樹幹、枝條與葉片遮住的天空比例（須扣除枝葉間的天空間隙）。',
+    canopyEstimationNote:
+      '左鍵拖曳環視、右鍵拖曳可於同水平面移動站位，估測 10×10 m 框內被枝幹與葉片遮住的天空比例。',
     canopyCoverInputLabel: '你的估測比例',
     canopyActualCoverLabel: '實際天空遮蔽率',
     canopySkyGapLabel: '可見天空間隙',
@@ -280,36 +300,36 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
 
     prototypes: {
       graminoid: {
-        name: '禾本科型',
-        traits: '線形彎曲葉 · 叢生',
+        name: '禾草型',
+        traits: '叢生草本；葉基生，線形，全緣，平行脈',
       },
       smallBroadleaf: {
-        name: '小型單葉型',
-        traits: '細小卵形單葉 · 分枝',
+        name: '分枝小葉型',
+        traits: '直立分枝草本；單葉互生，卵形，鋸齒緣',
       },
       largeBroadleaf: {
-        name: '大型單葉型',
-        traits: '寬大心形單葉 · 明顯遮蔽',
+        name: '心形闊葉型',
+        traits: '直立草本；單葉互生，心形，波狀緣，具長葉柄',
       },
       prostrateCreeper: {
-        name: '匍匐蔓生型',
-        traits: '貼地匍匐莖 · 三出複葉',
+        name: '匍匐三出葉型',
+        traits: '匍匐草本，具走莖；三出複葉，小葉橢圓形，全緣',
       },
       palmateLobed: {
         name: '掌狀裂葉型',
-        traits: '掌狀深裂鋸齒葉緣',
+        traits: '基生草本，具長葉柄；單葉掌狀 5–7 深裂，裂片具鋸齒',
       },
       pinnateLobed: {
         name: '羽狀裂葉型',
-        traits: '直立羽狀深裂葉',
+        traits: '直立草本；單葉互生，羽狀深裂，裂片具齒緣',
       },
       pinnateCompound: {
         name: '羽狀複葉型',
-        traits: '拱形葉軸對生小葉',
+        traits: '叢生草本；一回奇數羽狀複葉，小葉對生，披針形，鋸齒緣',
       },
       basalRosette: {
-        name: '貼地蓮座型',
-        traits: '基生放射波狀葉',
+        name: '蓮座草本型',
+        traits: '根生葉蓮座狀排列；單葉羽狀深裂，波狀緣',
       },
     },
 
@@ -351,9 +371,9 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       {
         title: '林下冠層：固定視野透視比例與半球攝影之差異說明',
         paragraphs: [
-          '林下冠層模式模擬調查者站立於林下垂直仰望樹冠。為了確保「眼睛看到的畫面」與「系統計算的答案」完全一致，本模式採用與畫面 1:1 鎖定的 65° 垂直視角、4:3 矩形透視投影（離屏計算解析度 1024 × 768）。',
+          '林下冠層模式模擬調查者站立於林下垂直仰望樹冠。為了確保「眼睛看到的畫面」與「系統計算的答案」完全一致，本模式採用與畫面 1:1 鎖定的 65° 垂直視角、1:1 正方形透視投影（離屏計算解析度 1024 × 1024）。',
           '覆蓋度答案嚴格計算所有樹幹、多級分枝、小枝與葉片遮蔽天空的實際像素比例，並精確扣除樹冠外緣與枝葉內部所有透出天空的細碎林隙，而非僅以樹冠外輪廓凸包估算。',
-          '方法學備註：本模式計算的是「平面透視矩形畫面的等權像素遮蔽率」，與森林生態學中使用魚眼鏡頭進行之半球攝影（Hemispherical Photography，依天頂角進行立體角餘弦加權的 Canopy Closure）在視野邊緣權重上略有不同，特此說明以便教學與研究人員正確解讀。',
+          '方法學備註：本模式計算的是「平面透視正方形畫面的等權像素遮蔽率」，與森林生態學中使用魚眼鏡頭進行之半球攝影（Hemispherical Photography，依天頂角進行立體角餘弦加權的 Canopy Closure）在視野邊緣權重上略有不同，特此說明以便教學與研究人員正確解讀。',
         ],
       },
       {
@@ -365,7 +385,7 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
           '「隨機盲測」模式會依你選擇的難度等級，於每次出題時在寬廣的自然密度區間內隨機生成場景，且在提交答案前完全不顯示任何目標比例提示。',
           '「指定比例」模式中的目標滑桿僅用於引導生成密度，並刻意加入小幅隨機擾動；最終標準答案一律以實際生成之 3D 幾何像素投影為準，絕非直接回傳滑桿數值。',
           '微風擺動動畫僅供視覺觀察立體層次與野外臨場感；所有標準答案均固定於「無風靜止基準姿態（Rest Pose）」下計算，提交答案後畫面亦會平滑回歸靜止姿態，與 2D 遮罩完美對齊。',
-          '每道題目皆具備可重現的「題目編號（Seed）」，課堂教學時可將編號分享給全班，讓所有學生在完全相同的 3D 樣區下進行估測比較。',
+          '每道題目皆具備可重現的「種子碼（Seed）」，課堂教學時可將種子碼分享給全班，讓所有學生在完全相同的 3D 樣區下進行估測比較。',
         ],
       },
     ],
@@ -379,7 +399,7 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     auditRunBtn: '重新執行測試',
     auditRunning: '執行驗證中…',
     auditSyntheticTitle: '草本正交解析幾何基準測試（1024 × 1024）',
-    auditCanopySyntheticTitle: '冠層透視視野基準測試（1024 × 768 · FOV 65°）',
+    auditCanopySyntheticTitle: '冠層透視視野基準測試（1024 × 1024 · FOV 65°）',
     auditConvergenceTitle: '當前真實植群之多解析度收斂驗證',
     auditCanopyConvergenceTitle: '當前森林冠層之多解析度收斂驗證',
     auditConvergenceDesc: '比較低至高解析度下同幾何場景的覆蓋度收斂誤差與 GPU 計算耗時',
@@ -432,16 +452,19 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
 
   en: {
     appTitle: 'Plant Cover Trainer',
-    modeHerbaceous: 'Herbaceous Quadrat',
-    modeCanopy: 'Forest Canopy',
+    modeHerbaceous: 'Herbaceous',
+    modeCanopy: 'Canopy',
     aboutBtn: 'About',
+    ambientBtn: 'Ambience',
+    ambientTooltipOn: 'Mute ambient wind & foliage sounds',
+    ambientTooltipOff: 'Play natural wind through grass & leaves',
     calibrationBtn: 'Accuracy Audit',
     langToggle: '繁中',
 
     sceneSettings: 'Practice Setup',
     canopySettings: 'Practice Setup',
     difficulty: 'Difficulty',
-    levelShort: (level) => `L${level}`,
+    levelShort: (level) => `Lv. ${level}`,
     levelDesc: {
       1: 'Single plant, clear outline',
       2: '2–3 species, light overlap',
@@ -460,18 +483,21 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     densityRandomHint: 'Randomizes density every round with no hints before you answer.',
     targetCoverage: 'Target Cover (Approx.)',
     canopyTargetCoverage: 'Target Cover (Approx.)',
-    seedLabel: 'Scene ID',
+    seedLabel: 'Seed',
     seedApply: 'Load',
     regenerateScene: 'New Scene',
     generatingScene: 'Building quadrat…',
-    generatingCanopy: 'Building forest canopy…',
+    generatingCanopy: 'Building forest canopy & foliage…',
+    generatingCalibrating: 'Calibrating cover & lighting…',
+    generatingReady: 'Ready',
 
     cameraTopDown: 'Top-Down',
     cameraOblique: 'Oblique',
     cameraLowAngle: 'Low Angle',
     cameraReset: 'Reset View',
     canopyZenithView: 'Zenith View (Exact Scope)',
-    canopyTiltInspect: 'Tilt Inspect Strata',
+    canopyTiltInspect: 'Dynamic View',
+    canopyRecenterView: 'Recenter',
     displayModeLabel: 'Display',
     modeNatural: 'Natural',
     modeSilhouette: 'Silhouette',
@@ -479,12 +505,16 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     modeCanopyLayers: 'Canopy Strata',
     breezeOn: 'Breeze: On',
     breezeOff: 'Breeze: Off',
+    canopyOrthoMaskOn: 'Ortho Scope: On',
+    canopyOrthoMaskOff: 'Ortho Scope: Off',
+    canopyOrthoMaskTooltip:
+      'Keep only foliage inside the 10×10 m vertical orthographic projection in color; turn exterior foliage black & white',
     grid10x10On: '10×10 Grid: On',
     grid10x10Off: '10×10 Grid: Off',
     quadratScaleLabel: '1.0 × 1.0 m Quadrat · Vertical Cover',
-    canopyScaleLabel: 'Understory Zenith · Fixed 4:3 View',
+    canopyScaleLabel: '10 × 10 m Plot · Forest Floor Zenith',
     restPoseNotice: 'Settled to windless rest pose for exact alignment with 2D masks',
-    canopyTiltWarning: 'Tilt view active — switch back to Zenith View to align with measured frame',
+    canopyTiltWarning: 'Dynamic View (drag to inspect full 10×10 m frame, scroll to zoom) — click Zenith View or double-click to recenter',
 
     estimationTitle: 'Estimate Plant Cover',
     absoluteCoverNote: 'Estimate each plant independently (0–100%; totals may exceed 100%).',
@@ -499,7 +529,7 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
 
     canopyEstimationTitle: 'Estimate Sky Occlusion',
     canopyEstimationNote:
-      'Estimate how much of the sky frame is blocked by trunks, branches, and leaves (exclude all open sky gaps).',
+      'Left-drag to look around and right-drag to move horizontally across the plot, then estimate how much sky inside the 10×10 m frame is blocked.',
     canopyCoverInputLabel: 'Your Estimate',
     canopyActualCoverLabel: 'Actual Sky Occlusion',
     canopySkyGapLabel: 'Open Sky Gaps',
@@ -549,35 +579,35 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     prototypes: {
       graminoid: {
         name: 'Tufted Graminoid',
-        traits: 'Arched linear blades · Tufted',
+        traits: 'Caespitose herb; leaves basal, linear, entire, parallel-veined',
       },
       smallBroadleaf: {
-        name: 'Small Simple-Leaf',
-        traits: 'Fine ovate simple leaves · Branching',
+        name: 'Branching Ovate Herb',
+        traits: 'Branched herb; leaves simple, alternate, ovate, serrate',
       },
       largeBroadleaf: {
-        name: 'Large Simple-Leaf',
-        traits: 'Wide cordate blades · Strong shade',
+        name: 'Cordate Broadleaf',
+        traits: 'Erect herb; leaves simple, alternate, cordate, undulate, long-petiolate',
       },
       prostrateCreeper: {
-        name: 'Prostrate Creeper',
-        traits: 'Creeping stolons · Trifoliate',
+        name: 'Stoloniferous Creeper',
+        traits: 'Prostrate stoloniferous herb; leaves trifoliolate, leaflets elliptic, entire',
       },
       palmateLobed: {
-        name: 'Palmate-Lobed Forb',
-        traits: 'Deeply palmate-lobed margins',
+        name: 'Palmatipartite Herb',
+        traits: 'Basal long-petiolate herb; blades palmately 5–7-parted, lobes serrate',
       },
       pinnateLobed: {
-        name: 'Pinnate-Lobed Forb',
-        traits: 'Upright pinnate-lobed blades',
+        name: 'Pinnatipartite Herb',
+        traits: 'Erect herb; leaves simple, alternate, pinnatipartite, lobes dentate',
       },
       pinnateCompound: {
-        name: 'Pinnate Compound',
-        traits: 'Arched rachis paired leaflets',
+        name: 'Odd-Pinnate Compound',
+        traits: 'Tufted herb; once odd-pinnate, leaflets opposite, lanceolate, serrate',
       },
       basalRosette: {
-        name: 'Basal Rosette',
-        traits: 'Radial undulate basal leaves',
+        name: 'Rosulate Herb',
+        traits: 'Leaves basal, rosulate; blades pinnatifid with undulate margins',
       },
     },
 
@@ -619,9 +649,9 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
       {
         title: 'Forest Canopy: Perspective Pixel Ratio vs. Hemispherical Closure',
         paragraphs: [
-          'The canopy mode simulates an understory observer looking vertically up through multi-stratum woody crowns. To guarantee 1:1 visual fidelity between what you see and what is measured, both the viewport and offscreen GPU analyzer share an identical fixed 65° vertical FOV and 4:3 rectangular aspect ratio (1024 × 768).',
+          'The canopy mode simulates an understory observer looking vertically up through multi-stratum woody crowns. To guarantee 1:1 visual fidelity between what you see and what is measured, both the viewport and offscreen GPU analyzer share an identical fixed 65° vertical FOV and 1:1 square aspect ratio (1024 × 1024).',
           'The measured answer counts every pixel occluded by trunks, woody boughs, twigs, and leaves while strictly deducting all open sky gaps inside crown silhouettes—never approximating crowns as solid convex hulls.',
-          'Methodological note: this mode measures equal-weight planar perspective pixel occlusion across the 4:3 frame. Unlike fisheye hemispherical photography (cosine-weighted solid-angle canopy closure), peripheral pixels are weighted equally with central pixels so visual judgment directly matches the screen.',
+          'Methodological note: this mode measures equal-weight planar perspective pixel occlusion across the 1:1 square frame. Unlike fisheye hemispherical photography (cosine-weighted solid-angle canopy closure), peripheral pixels are weighted equally with central pixels so visual judgment directly matches the screen.',
         ],
       },
       {
@@ -647,7 +677,7 @@ export const TRANSLATIONS: Record<Language, TranslationDictionary> = {
     auditRunBtn: 'Re-run Benchmarks',
     auditRunning: 'Running audit…',
     auditSyntheticTitle: 'Herbaceous Orthographic Benchmarks (1024 × 1024)',
-    auditCanopySyntheticTitle: 'Canopy Perspective Benchmarks (1024 × 768 · FOV 65°)',
+    auditCanopySyntheticTitle: 'Canopy Perspective Benchmarks (1024 × 1024 · FOV 65°)',
     auditConvergenceTitle: 'Live Plant Scene Resolution Convergence',
     auditCanopyConvergenceTitle: 'Live Forest Canopy Resolution Convergence',
     auditConvergenceDesc: 'Compares identical 3D geometry across increasing offscreen resolutions',

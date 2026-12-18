@@ -31,10 +31,16 @@ const STRATUM_COLORS: Record<0 | 1 | 2, string[]> = {
 };
 
 interface BranchSegmentSpec {
+  id: number;
+  parentId: number | null;
   points: THREE.Vector3[];
   rStart: number;
   rEnd: number;
   order: number; // 0 = trunk, 1 = primary bough, 2 = secondary, 3 = tertiary, 4 = terminal twig/rachis
+  /** Continuous macro wind flexibility inherited from parent branch at attachment point */
+  flexStart: number;
+  flexEnd: number;
+  /** Shared per-tree wind phase so connected joints always move synchronously */
   windPhase: number;
   /** Subtle bark darkening factor (lower shaded limbs darker than sunlit upper twigs) */
   shadeFactor: number;
@@ -45,13 +51,19 @@ interface BranchSegmentSpec {
 }
 
 interface FoliageShootSpec {
+  parentBranchId: number;
   /** Terminal twig curve control points (order 4 shoot physically carrying the leaves) */
   points: THREE.Vector3[];
   rStart: number;
   rEnd: number;
   leafScale: number;
   foliageType: CanopyFoliageType;
+  /** Continuous macro wind flexibility inherited from parent branch */
+  flexStart: number;
+  flexEnd: number;
+  /** Local tip-flutter amplitude multiplier for leaves/needles on this shoot */
   windFlex: number;
+  /** Shared per-tree wind phase */
   windPhase: number;
   seed: number;
   /** Crown exposure (0 = shaded inner crown, 1 = bright outer crown edge) for realistic AO & backlit warmth */
@@ -65,6 +77,7 @@ interface FoliageShootSpec {
 }
 
 interface UprightConeSpec {
+  parentBranchId: number;
   pos: THREE.Vector3;
   radius: number;
   height: number;
@@ -89,9 +102,78 @@ interface TreeSkeletonBlueprint {
   uprightCones?: UprightConeSpec[];
 }
 
+function getBranchTubularSegs(order: number, fluteDepth?: number): number {
+  const isSculpted = (fluteDepth ?? 0) > 0.05;
+  if (order === 0) return isSculpted ? 14 : 10;
+  if (order === 1) return isSculpted ? 13 : 10;
+  if (order === 2) return isSculpted ? 9 : 8;
+  if (order === 3) return 6;
+  return 5;
+}
+
+/**
+ * Exact piecewise-linear centerline matching the rendered rings of `buildBranchTube`.
+ * Sampling child branches, shoots, petioles, needles, and fruits on `BranchSpine` instead of
+ * the smooth CatmullRomCurve3 eliminates chord-to-curve sagitta gaps on curved branches/twigs.
+ */
+class BranchSpine {
+  private readonly nodes: THREE.Vector3[];
+  private readonly segs: number;
+  private totalLength = -1;
+
+  constructor(points: THREE.Vector3[], order: number, fluteDepth?: number) {
+    this.segs = getBranchTubularSegs(order, fluteDepth);
+    const curve = new THREE.CatmullRomCurve3(points);
+    this.nodes = new Array(this.segs + 1);
+    for (let i = 0; i <= this.segs; i++) {
+      this.nodes[i] = curve.getPointAt(i / this.segs);
+    }
+  }
+
+  getPointAt(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const tc = Math.max(0, Math.min(1, t));
+    const f = tc * this.segs;
+    const i0 = Math.min(this.segs - 1, Math.floor(f));
+    const alpha = f - i0;
+    return target.copy(this.nodes[i0]).lerp(this.nodes[i0 + 1], alpha);
+  }
+
+  getTangentAt(t: number, target = new THREE.Vector3()): THREE.Vector3 {
+    const tc = Math.max(0, Math.min(1, t));
+    const f = tc * this.segs;
+    const i0 = Math.min(this.segs - 1, Math.floor(f));
+    target.subVectors(this.nodes[i0 + 1], this.nodes[i0]);
+    if (target.lengthSq() < 1e-8) {
+      return target.set(0, 1, 0);
+    }
+    return target.normalize();
+  }
+
+  getLength(): number {
+    if (this.totalLength < 0) {
+      let sum = 0;
+      for (let i = 0; i < this.segs; i++) {
+        sum += this.nodes[i].distanceTo(this.nodes[i + 1]);
+      }
+      this.totalLength = sum;
+    }
+    return this.totalLength;
+  }
+}
+
+function sampleTaperedRadius(rStart: number, rEnd: number, t: number): number {
+  const tc = Math.max(0, Math.min(1, t));
+  return rStart + (rEnd - rStart) * Math.pow(tc, 0.88);
+}
+
+function sampleLinearFlex(flexStart: number, flexEnd: number, t: number): number {
+  const tc = Math.max(0, Math.min(1, t));
+  return flexStart + (flexEnd - flexStart) * tc;
+}
+
 /**
  * Builds a smooth, organic tapered woody branch tube with matching vertex attributes
- * (position, normal, uv, color, aWindParam) and subtle longitudinal bark shading.
+ * (position, normal, uv, color, aWindParam[vec3]) and subtle longitudinal bark shading.
  */
 function buildBranchTube(
   spec: BranchSegmentSpec,
@@ -99,22 +181,7 @@ function buildBranchTube(
 ): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(spec.points);
   const isSculpted = (spec.fluteDepth ?? 0) > 0.05;
-  const tubularSegs =
-    spec.order === 0
-      ? isSculpted
-        ? 14
-        : 10
-      : spec.order === 1
-        ? isSculpted
-          ? 13
-          : 9
-        : spec.order === 2
-          ? isSculpted
-            ? 9
-            : 7
-          : spec.order === 3
-            ? 5
-            : 4;
+  const tubularSegs = getBranchTubularSegs(spec.order, spec.fluteDepth);
   const radialSegs =
     spec.order === 0
       ? isSculpted
@@ -133,26 +200,17 @@ function buildBranchTube(
             : 4;
 
   const frames = curve.computeFrenetFrames(tubularSegs, false);
-  const vertCount = (tubularSegs + 1) * (radialSegs + 1);
+  const hasEndCap = spec.rEnd >= 0.005;
+  const ringVertCount = (tubularSegs + 1) * (radialSegs + 1);
+  const vertCount = ringVertCount + (hasEndCap ? 1 : 0);
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
-  const windParams = new Float32Array(vertCount * 2);
+  const windParams = new Float32Array(vertCount * 3);
 
   const P = new THREE.Vector3();
   const N = new THREE.Vector3();
   const B = new THREE.Vector3();
-
-  const baseFlex =
-    spec.order === 0
-      ? 0.03
-      : spec.order === 1
-        ? 0.14
-        : spec.order === 2
-          ? 0.32
-          : spec.order === 3
-            ? 0.56
-            : 0.78;
 
   const approxLen = curve.getLength();
   const vRepeat = Math.max(
@@ -174,8 +232,8 @@ function buildBranchTube(
       spec.order === 0 && t < 0.24
         ? 1 + (isSculpted ? 0.36 : 0.28) * Math.pow(1 - t / 0.24, 2)
         : 1;
-    const rad = (spec.rStart + (spec.rEnd - spec.rStart) * Math.pow(t, 0.88)) * flare;
-    const flex = baseFlex * (0.3 + 0.7 * t);
+    const rad = sampleTaperedRadius(spec.rStart, spec.rEnd, t) * flare;
+    const flex = sampleLinearFlex(spec.flexStart, spec.flexEnd, t);
     const barkShade = spec.shadeFactor * (0.76 + 0.28 * t);
 
     for (let j = 0; j <= radialSegs; j++) {
@@ -209,8 +267,9 @@ function buildBranchTube(
       colors[vIdx * 3 + 1] = Math.min(1, barkColor.g * finalShade);
       colors[vIdx * 3 + 2] = Math.min(1, barkColor.b * finalShade);
 
-      windParams[vIdx * 2] = flex;
-      windParams[vIdx * 2 + 1] = spec.windPhase;
+      windParams[vIdx * 3] = flex;
+      windParams[vIdx * 3 + 1] = spec.windPhase;
+      windParams[vIdx * 3 + 2] = 0.0;
       vIdx++;
     }
   }
@@ -227,19 +286,42 @@ function buildBranchTube(
     }
   }
 
+  // Smooth rounded apex cap on thick trunk/limb ends so crotches never show open hollow pipes
+  if (hasEndCap) {
+    const tipTan = frames.tangents[tubularSegs];
+    const capLift = spec.rEnd * 0.42;
+    positions[vIdx * 3] = P.x + tipTan.x * capLift;
+    positions[vIdx * 3 + 1] = P.y + tipTan.y * capLift;
+    positions[vIdx * 3 + 2] = P.z + tipTan.z * capLift;
+    uvs[vIdx * 2] = 0.5;
+    uvs[vIdx * 2 + 1] = vRepeat;
+    const endShade = spec.shadeFactor * 1.02;
+    colors[vIdx * 3] = Math.min(1, barkColor.r * endShade);
+    colors[vIdx * 3 + 1] = Math.min(1, barkColor.g * endShade);
+    colors[vIdx * 3 + 2] = Math.min(1, barkColor.b * endShade);
+    windParams[vIdx * 3] = spec.flexEnd;
+    windParams[vIdx * 3 + 1] = spec.windPhase;
+    windParams[vIdx * 3 + 2] = 0.0;
+
+    const lastRingOffset = tubularSegs * stride;
+    for (let j = 0; j < radialSegs; j++) {
+      indices.push(lastRingOffset + j, vIdx, lastRingOffset + j + 1);
+    }
+  }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
 
 /**
- * Builds a sleek 3-sided tapered petiole connecting a twig node directly to a leaf base
- * (eliminating floating leaves and creating authentic crisp petiole silhouettes against the sky).
+ * Builds a sleek 3-sided tapered petiole connecting a twig node directly to a leaf base,
+ * inset slightly at both ends so the petiole sockets solidly into both twig and blade midrib.
  */
 function buildPetiolePrism(
   start: THREE.Vector3,
@@ -247,7 +329,8 @@ function buildPetiolePrism(
   rStart: number,
   rEnd: number,
   twigColor: THREE.Color,
-  windFlex: number,
+  flexStart: number,
+  flexEnd: number,
   windPhase: number,
 ): THREE.BufferGeometry {
   const dir = end.clone().sub(start);
@@ -258,6 +341,10 @@ function buildPetiolePrism(
     dir.divideScalar(len);
   }
 
+  // Slight positive overlap into both parent twig and child blade/fruit base
+  const pStart = start.clone().addScaledVector(dir, -0.0025);
+  const pEnd = end.clone().addScaledVector(dir, 0.0025);
+
   const refAxis = Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : _upVec;
   const sideA = new THREE.Vector3().crossVectors(dir, refAxis).normalize();
   const sideB = new THREE.Vector3().crossVectors(dir, sideA).normalize();
@@ -265,12 +352,12 @@ function buildPetiolePrism(
   const positions = new Float32Array(6 * 3);
   const uvs = new Float32Array(6 * 2);
   const colors = new Float32Array(6 * 3);
-  const windParams = new Float32Array(6 * 2);
+  const windParams = new Float32Array(6 * 3);
 
   for (let ring = 0; ring < 2; ring++) {
-    const p = ring === 0 ? start : end;
+    const p = ring === 0 ? pStart : pEnd;
     const r = ring === 0 ? rStart : rEnd;
-    const w = ring === 0 ? windFlex * 0.55 : windFlex * 0.68;
+    const w = ring === 0 ? flexStart : flexEnd;
     const shade = ring === 0 ? 0.85 : 1.02;
 
     for (let k = 0; k < 3; k++) {
@@ -290,8 +377,9 @@ function buildPetiolePrism(
       colors[idx * 3 + 1] = Math.min(1, twigColor.g * shade);
       colors[idx * 3 + 2] = Math.min(1, twigColor.b * shade);
 
-      windParams[idx * 2] = w;
-      windParams[idx * 2 + 1] = windPhase;
+      windParams[idx * 3] = w;
+      windParams[idx * 3 + 1] = windPhase;
+      windParams[idx * 3 + 2] = 0.0;
     }
   }
 
@@ -305,7 +393,7 @@ function buildPetiolePrism(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -324,7 +412,8 @@ function buildDetailedBroadleaf(
   serrateDepth: number,
   baseColor: THREE.Color,
   tipColor: THREE.Color,
-  windFlex: number,
+  baseMacroFlex: number,
+  tipFlutterAmp: number,
   windPhase: number,
   seed: number,
 ): THREE.BufferGeometry {
@@ -335,7 +424,7 @@ function buildDetailedBroadleaf(
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
-  const windParams = new Float32Array(vertCount * 2);
+  const windParams = new Float32Array(vertCount * 3);
 
   const uVals = [-1, 0, 1];
   let vIdx = 0;
@@ -363,7 +452,8 @@ function buildDetailedBroadleaf(
     const zPos = t * length;
 
     _tmpMid.copy(baseColor).lerp(tipColor, Math.pow(t, 0.85));
-    const bladeWind = windFlex * (0.45 + 0.55 * Math.pow(t, 1.35));
+    const macroFlex = baseMacroFlex + 0.05 * t;
+    const tipFlutter = tipFlutterAmp * Math.pow(t, 1.35);
 
     for (let ix = 0; ix < wCols; ix++) {
       const u = uVals[ix];
@@ -386,8 +476,9 @@ function buildDetailedBroadleaf(
       colors[vIdx * 3 + 1] = Math.min(1, _tmpMid.g * veinShade);
       colors[vIdx * 3 + 2] = Math.min(1, _tmpMid.b * veinShade);
 
-      windParams[vIdx * 2] = bladeWind;
-      windParams[vIdx * 2 + 1] = windPhase;
+      windParams[vIdx * 3] = macroFlex;
+      windParams[vIdx * 3 + 1] = windPhase;
+      windParams[vIdx * 3 + 2] = tipFlutter;
       vIdx++;
     }
   }
@@ -407,18 +498,19 @@ function buildDetailedBroadleaf(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
 }
 
 /**
- * High-resolution smoothly rounded sinuate-lobed Oak leaf (Quercus robur / alba):
- * 20 longitudinal rows x 3 columns (60 vertices) forming an authentic obovate outline
- * with 4 pairs of smoothly rounded finger-like lobes, deep curved U-shaped sinuses,
- * subtle organic left-right asymmetry, a broadly rounded terminal lobe, and natural
- * leathery blade undulation matching botanical oak reference.
+ * High-resolution 3D-sculpted Quercus robur (European / Pedunculate Oak) leaf:
+ * 16 longitudinal rows x 5 transverse columns (80 vertices) forming:
+ * - Authentic narrow auriculate ("eared") base hugging the short sessile petiole
+ * - 4–5 asymmetric smoothly rounded sinuate lobe pairs with deep U-shaped sinuses
+ * - Concave central midrib furrow, plump convex leathery lobe domes (u = ±0.5),
+ *   and gently undulating recurved margins (u = ±1.0) catching overhead & backlit light.
  */
 function buildDetailedOakLeaf(
   length: number,
@@ -426,54 +518,61 @@ function buildDetailedOakLeaf(
   arch: number,
   baseColor: THREE.Color,
   tipColor: THREE.Color,
-  windFlex: number,
+  baseMacroFlex: number,
+  tipFlutterAmp: number,
   windPhase: number,
   seed: number,
 ): THREE.BufferGeometry {
-  const lSegs = 19;
-  const wCols = 3;
+  const lSegs = 15;
+  const wCols = 5;
   const vertCount = (lSegs + 1) * wCols;
 
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
-  const windParams = new Float32Array(vertCount * 2);
+  const windParams = new Float32Array(vertCount * 3);
 
-  // Subtle organic left/right asymmetry (real Quercus lobes are slightly staggered, not mirror-identical)
-  const leftPhase = 0.14 * Math.sin(seed * 1.3);
-  const rightPhase = -0.14 * Math.cos(seed * 1.9);
-  const lateralCurve = 0.08 * Math.sin(seed * 2.1);
+  // Authentic Quercus robur left/right lobe stagger & gentle blade sweep
+  const leftPhase = 0.16 * Math.sin(seed * 1.3);
+  const rightPhase = -0.16 * Math.cos(seed * 1.9);
+  const lateralCurve = 0.085 * Math.sin(seed * 2.1);
+  const lobeFreq = 4.35 + 0.45 * Math.sin(seed * 0.77);
 
   const sampleOakSideWidth = (t: number, sidePhase: number, sideSeed: number): number => {
-    if (t <= 0.001) return 0.03;
-    if (t >= 0.999) return 0.025;
+    if (t <= 0.001) return 0.032;
+    if (t >= 0.999) return 0.024;
 
-    // Classic obovate oak macro-envelope: narrow cuneate/auriculate base -> widest at upper 2/3 -> rounded apex
-    const macro = Math.pow(t, 0.62) * Math.pow(1 - t * 0.92, 0.44) * 1.62;
+    // Characteristic Quercus robur auriculate ("eared") basal flare near t = 0.03–0.11
+    const auricle =
+      t < 0.13
+        ? Math.sin(Math.min(1, t / 0.13) * Math.PI) * 0.14
+        : 0;
 
-    // Broadly rounded terminal apical lobe (t > 0.86)
-    if (t > 0.86) {
-      const uTip = (t - 0.86) / 0.14;
+    // Classic obovate Quercus robur macro-envelope: narrow auriculate base -> widest at upper 2/3 -> broad rounded apex
+    const macro = Math.pow(t, 0.58) * Math.pow(1 - t * 0.91, 0.42) * 1.66;
+
+    // Broadly rounded terminal apical lobe (t > 0.85)
+    if (t > 0.85) {
+      const uTip = (t - 0.85) / 0.15;
       const tipCap = Math.sqrt(Math.max(0.002, 1 - uTip * uTip));
-      return Math.max(0.025, 0.36 * tipCap * (0.94 + 0.1 * Math.sin(sideSeed)));
+      return Math.max(0.024, 0.39 * tipCap * (0.93 + 0.12 * Math.sin(sideSeed)));
     }
 
-    // 4 smooth rounded sinuate lobe pairs separated by deep smooth U-shaped sinuses
-    // Lobe peaks sit near t = 0.21, 0.42, 0.62, 0.80; deep sinuses near 0.31, 0.52, 0.72
-    const waveArg = (t - 0.11 + sidePhase * 0.06) * Math.PI * 2 * 4.55;
-    const sinWave = Math.sin(waveArg); // -1 (deep sinus) .. +1 (lobe crest)
-    const smoothLobe = Math.pow(Math.max(0, sinWave * 0.5 + 0.5), 0.72); // broad rounded lobe crests, clean U-bays
+    // 4–5 smooth rounded sinuate lobe pairs separated by deep curved U-shaped sinuses
+    const waveArg = (t - 0.1 + sidePhase * 0.065) * Math.PI * 2 * lobeFreq;
+    const sinWave = Math.sin(waveArg);
+    const smoothLobe = Math.pow(Math.max(0, sinWave * 0.5 + 0.5), 0.7);
 
-    // Basal lobe modulation fades in cleanly from auriculate base
-    const lobeStrength = Math.min(1, Math.max(0, (t - 0.06) / 0.14));
-    const sinusFloor = 0.34;
-    const lobeFactor = (1 - lobeStrength) * 0.55 + lobeStrength * (sinusFloor + (1 - sinusFloor) * smoothLobe);
-    const organicJitter = 0.92 + 0.14 * Math.sin(t * 17.0 + sideSeed);
+    const lobeStrength = Math.min(1, Math.max(0, (t - 0.07) / 0.13));
+    const sinusFloor = 0.31;
+    const lobeFactor =
+      (1 - lobeStrength) * 0.52 + lobeStrength * (sinusFloor + (1 - sinusFloor) * smoothLobe);
+    const organicJitter = 0.91 + 0.16 * Math.sin(t * 16.0 + sideSeed);
 
-    return Math.min(1.06, Math.max(0.03, macro * lobeFactor * organicJitter));
+    return Math.min(1.08, Math.max(0.032, macro * lobeFactor * organicJitter + auricle));
   };
 
-  const uVals = [-1, 0, 1];
+  const uVals = [-1, -0.5, 0, 0.5, 1];
   let vIdx = 0;
 
   for (let iy = 0; iy <= lSegs; iy++) {
@@ -481,41 +580,51 @@ function buildDetailedOakLeaf(
     const leftHalfW = maxHalfWidth * sampleOakSideWidth(t, leftPhase, seed + 3.1);
     const rightHalfW = maxHalfWidth * sampleOakSideWidth(t, rightPhase, seed + 8.7);
     const archY =
-      Math.sin(t * Math.PI * 0.78) * length * 0.11 - t * t * arch * length * 0.3;
+      Math.sin(t * Math.PI * 0.78) * length * 0.115 - t * t * arch * length * 0.31;
     const xDrift = t * t * lateralCurve * length;
     const zPos = t * length;
 
-    _tmpMid.copy(baseColor).lerp(tipColor, Math.pow(t, 0.8));
-    const bladeWind = windFlex * (0.42 + 0.58 * Math.pow(t, 1.3));
+    _tmpMid.copy(baseColor).lerp(tipColor, Math.pow(t, 0.78));
+    const macroFlex = baseMacroFlex + 0.05 * t;
+    const tipFlutter = tipFlutterAmp * Math.pow(t, 1.35);
 
     for (let ix = 0; ix < wCols; ix++) {
       const u = uVals[ix];
       const absU = Math.abs(u);
       const halfW = u < 0 ? leftHalfW : u > 0 ? rightHalfW : 0;
-      // Leathery oak midrib channel + gentle lobe margin undulation
-      const lobeRipple =
-        absU > 0.5
-          ? Math.sin(t * Math.PI * 8 + seed + u * 1.1) * maxHalfWidth * 0.055
-          : 0;
-      const cupY = absU * maxHalfWidth * 0.18 + lobeRipple;
+
+      // Sculpted 5-column leathery Quercus robur cross-section:
+      // concave midrib channel (u=0) -> plump convex lobe dome (u=±0.5) -> undulating margin (u=±1)
+      let crossY = 0;
+      if (absU < 0.1) {
+        crossY = -maxHalfWidth * 0.045;
+      } else if (absU < 0.75) {
+        crossY = maxHalfWidth * 0.135;
+      } else {
+        const lobeRipple =
+          Math.sin(t * Math.PI * 8.5 + seed + u * 1.2) * maxHalfWidth * 0.068;
+        crossY = maxHalfWidth * 0.105 + lobeRipple;
+      }
 
       positions[vIdx * 3] = xDrift + u * halfW;
-      positions[vIdx * 3 + 1] = archY + cupY;
+      positions[vIdx * 3 + 1] = archY + crossY;
       positions[vIdx * 3 + 2] = zPos;
 
       // Map UV proportionally to actual lobe width so craspedodromous lateral veins hit each lobe tip
-      const uvHalf = u < 0 ? -leftHalfW / maxHalfWidth : u > 0 ? rightHalfW / maxHalfWidth : 0;
+      const uvHalf =
+        u < 0 ? u * (leftHalfW / maxHalfWidth) : u > 0 ? u * (rightHalfW / maxHalfWidth) : 0;
       uvs[vIdx * 2] = Math.max(0.01, Math.min(0.99, 0.5 + uvHalf * 0.49));
       uvs[vIdx * 2 + 1] = t;
 
-      // Rich deep oak center warming to luminous sunlit chartreuse-green lobe margins
-      const marginBoost = absU < 0.1 ? 0.92 : 1.09;
+      // Deep shadowed midrib furrow -> rich leathery mid-blade -> luminous sunlit lobe rims
+      const marginBoost = absU < 0.1 ? 0.89 : absU < 0.75 ? 1.0 : 1.11;
       colors[vIdx * 3] = Math.min(1, _tmpMid.r * marginBoost);
       colors[vIdx * 3 + 1] = Math.min(1, _tmpMid.g * marginBoost);
       colors[vIdx * 3 + 2] = Math.min(1, _tmpMid.b * marginBoost);
 
-      windParams[vIdx * 2] = bladeWind;
-      windParams[vIdx * 2 + 1] = windPhase;
+      windParams[vIdx * 3] = macroFlex;
+      windParams[vIdx * 3 + 1] = windPhase;
+      windParams[vIdx * 3 + 2] = tipFlutter;
       vIdx++;
     }
   }
@@ -535,7 +644,7 @@ function buildDetailedOakLeaf(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -551,7 +660,8 @@ function buildDetailedPalmateLeaf(
   arch: number,
   baseColor: THREE.Color,
   tipColor: THREE.Color,
-  windFlex: number,
+  baseMacroFlex: number,
+  tipFlutterAmp: number,
   windPhase: number,
   seed: number,
 ): THREE.BufferGeometry {
@@ -569,9 +679,9 @@ function buildDetailedPalmateLeaf(
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
-  const windParams = new Float32Array(vertCount * 2);
+  const windParams = new Float32Array(vertCount * 3);
 
-  // Center petiole attachment vertex
+  // Center petiole attachment vertex: strictly locked to petiole tip (tipFlutter = 0)
   positions[0] = 0;
   positions[1] = 0;
   positions[2] = 0;
@@ -580,13 +690,16 @@ function buildDetailedPalmateLeaf(
   colors[0] = baseColor.r * 0.92;
   colors[1] = baseColor.g * 0.92;
   colors[2] = baseColor.b * 0.92;
-  windParams[0] = windFlex * 0.45;
+  windParams[0] = baseMacroFlex;
   windParams[1] = windPhase;
+  windParams[2] = 0.0;
 
   let vIdx = 1;
   for (let rStep = 1; rStep <= radialSteps; rStep++) {
     const rFrac = rStep / radialSteps; // 0.5, 1.0
     _tmpMid.copy(baseColor).lerp(tipColor, Math.pow(rFrac, 0.85));
+    const macroFlex = baseMacroFlex + 0.05 * rFrac;
+    const tipFlutter = tipFlutterAmp * Math.pow(rFrac, 1.35);
 
     for (let aStep = 0; aStep <= angularSteps; aStep++) {
       const aFrac = aStep / angularSteps;
@@ -625,8 +738,9 @@ function buildDetailedPalmateLeaf(
       colors[vIdx * 3 + 1] = Math.min(1, _tmpMid.g * shade);
       colors[vIdx * 3 + 2] = Math.min(1, _tmpMid.b * shade);
 
-      windParams[vIdx * 2] = windFlex * (0.45 + 0.55 * rFrac);
-      windParams[vIdx * 2 + 1] = windPhase;
+      windParams[vIdx * 3] = macroFlex;
+      windParams[vIdx * 3 + 1] = windPhase;
+      windParams[vIdx * 3 + 2] = tipFlutter;
       vIdx++;
     }
   }
@@ -650,7 +764,7 @@ function buildDetailedPalmateLeaf(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -665,7 +779,8 @@ function buildCompoundLeaflet(
   arch: number,
   baseColor: THREE.Color,
   tipColor: THREE.Color,
-  windFlex: number,
+  baseMacroFlex: number,
+  tipFlutterAmp: number,
   windPhase: number,
 ): THREE.BufferGeometry {
   const lSegs = 4;
@@ -675,7 +790,7 @@ function buildCompoundLeaflet(
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
-  const windParams = new Float32Array(vertCount * 2);
+  const windParams = new Float32Array(vertCount * 3);
 
   const uVals = [-1, 0, 1];
   let vIdx = 0;
@@ -689,7 +804,8 @@ function buildCompoundLeaflet(
     const zPos = t * length;
 
     _tmpMid.copy(baseColor).lerp(tipColor, t);
-    const bladeWind = windFlex * (0.55 + 0.45 * t);
+    const macroFlex = baseMacroFlex + 0.045 * t;
+    const tipFlutter = tipFlutterAmp * Math.pow(t, 1.3);
 
     for (let ix = 0; ix < wCols; ix++) {
       const u = uVals[ix];
@@ -706,8 +822,9 @@ function buildCompoundLeaflet(
       colors[vIdx * 3 + 1] = Math.min(1, _tmpMid.g * shade);
       colors[vIdx * 3 + 2] = Math.min(1, _tmpMid.b * shade);
 
-      windParams[vIdx * 2] = bladeWind;
-      windParams[vIdx * 2 + 1] = windPhase;
+      windParams[vIdx * 3] = macroFlex;
+      windParams[vIdx * 3 + 1] = windPhase;
+      windParams[vIdx * 3 + 2] = tipFlutter;
       vIdx++;
     }
   }
@@ -727,7 +844,7 @@ function buildCompoundLeaflet(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -761,7 +878,7 @@ class FirNeedleBatcher {
     this.normals = new Float32Array(maxVerts * 3);
     this.uvs = new Float32Array(maxVerts * 2);
     this.colors = new Float32Array(maxVerts * 3);
-    this.windParams = new Float32Array(maxVerts * 2);
+    this.windParams = new Float32Array(maxVerts * 3);
     this.indices = new Uint32Array(maxNeedles * 6);
   }
 
@@ -775,7 +892,8 @@ class FirNeedleBatcher {
     arch: number,
     baseColor: THREE.Color,
     tipColor: THREE.Color,
-    windFlex: number,
+    baseMacroFlex: number,
+    tipFlutterAmp: number,
     windPhase: number,
   ): void {
     if (this.vCount / 4 >= this.maxNeedles) return;
@@ -791,13 +909,15 @@ class FirNeedleBatcher {
     const tipHW = halfWidth * 0.88;
     const tipLift = length * arch * 0.14;
 
-    const ox = origin.x;
-    const oy = origin.y;
-    const oz = origin.z;
+    // Seat needle base 2.5 mm inside the twig spine so needles emerge cleanly from the bark
+    const embed = 0.0025;
+    const ox = origin.x - _needleFwd.x * embed;
+    const oy = origin.y - _needleFwd.y * embed;
+    const oz = origin.z - _needleFwd.z * embed;
 
-    const tipX = ox + _needleFwd.x * length + _needleUp.x * tipLift;
-    const tipY = oy + _needleFwd.y * length + _needleUp.y * tipLift;
-    const tipZ = oz + _needleFwd.z * length + _needleUp.z * tipLift;
+    const tipX = origin.x + _needleFwd.x * length + _needleUp.x * tipLift;
+    const tipY = origin.y + _needleFwd.y * length + _needleUp.y * tipLift;
+    const tipZ = origin.z + _needleFwd.z * length + _needleUp.z * tipLift;
 
     const rx = _needleRight.x;
     const ry = _needleRight.y;
@@ -813,7 +933,7 @@ class FirNeedleBatcher {
     const c = this.colors;
     const w = this.windParams;
 
-    // v0: base-left
+    // v0: base-left (strictly anchored to twig macroFlex with 0 tipFlutter)
     let o3 = v0 * 3;
     let o2 = v0 * 2;
     p[o3] = ox - rx * baseHW;
@@ -827,8 +947,9 @@ class FirNeedleBatcher {
     c[o3] = Math.min(1, baseColor.r);
     c[o3 + 1] = Math.min(1, baseColor.g);
     c[o3 + 2] = Math.min(1, baseColor.b);
-    w[o2] = windFlex * 0.55;
-    w[o2 + 1] = windPhase;
+    w[o3] = baseMacroFlex;
+    w[o3 + 1] = windPhase;
+    w[o3 + 2] = 0.0;
 
     // v1: base-right
     o3 += 3;
@@ -844,8 +965,9 @@ class FirNeedleBatcher {
     c[o3] = Math.min(1, baseColor.r);
     c[o3 + 1] = Math.min(1, baseColor.g);
     c[o3 + 2] = Math.min(1, baseColor.b);
-    w[o2] = windFlex * 0.55;
-    w[o2 + 1] = windPhase;
+    w[o3] = baseMacroFlex;
+    w[o3 + 1] = windPhase;
+    w[o3 + 2] = 0.0;
 
     // v2: tip-left (blunt Abies apex)
     o3 += 3;
@@ -861,8 +983,9 @@ class FirNeedleBatcher {
     c[o3] = Math.min(1, tipColor.r);
     c[o3 + 1] = Math.min(1, tipColor.g);
     c[o3 + 2] = Math.min(1, tipColor.b);
-    w[o2] = windFlex;
-    w[o2 + 1] = windPhase;
+    w[o3] = baseMacroFlex + 0.03;
+    w[o3 + 1] = windPhase;
+    w[o3 + 2] = tipFlutterAmp * 0.45;
 
     // v3: tip-right (blunt Abies apex)
     o3 += 3;
@@ -878,8 +1001,9 @@ class FirNeedleBatcher {
     c[o3] = Math.min(1, tipColor.r);
     c[o3 + 1] = Math.min(1, tipColor.g);
     c[o3 + 2] = Math.min(1, tipColor.b);
-    w[o2] = windFlex;
-    w[o2 + 1] = windPhase;
+    w[o3] = baseMacroFlex + 0.03;
+    w[o3 + 1] = windPhase;
+    w[o3 + 2] = tipFlutterAmp * 0.45;
 
     const idx = this.indices;
     const io = this.iCount;
@@ -914,7 +1038,7 @@ class FirNeedleBatcher {
     );
     geo.setAttribute(
       'aWindParam',
-      new THREE.BufferAttribute(this.windParams.subarray(0, this.vCount * 2), 2),
+      new THREE.BufferAttribute(this.windParams.subarray(0, this.vCount * 3), 3),
     );
     geo.setIndex(new THREE.BufferAttribute(this.indices.subarray(0, this.iCount), 1));
     return geo;
@@ -923,12 +1047,12 @@ class FirNeedleBatcher {
 
 /**
  * Helper: builds a compact lathed botanical fruit/cone solid aligned along +Y (or -Y when hanging)
- * with matching vertex attributes (position, normal, uv, color, aWindParam).
+ * with matching vertex attributes (position, normal, uv, color, aWindParam[vec3]).
  */
 function buildLathedFruitSolid(
   rings: Array<{ y: number; r: number; color: THREE.Color; spikeRatio?: number }>,
   radialSegs: number,
-  windFlex: number,
+  macroFlex: number,
   windPhase: number,
 ): THREE.BufferGeometry {
   const ringCount = rings.length;
@@ -938,7 +1062,7 @@ function buildLathedFruitSolid(
   const positions = new Float32Array(vertCount * 3);
   const uvs = new Float32Array(vertCount * 2);
   const colors = new Float32Array(vertCount * 3);
-  const windParams = new Float32Array(vertCount * 2);
+  const windParams = new Float32Array(vertCount * 3);
 
   let vIdx = 0;
   for (let i = 0; i < ringCount; i++) {
@@ -965,8 +1089,9 @@ function buildLathedFruitSolid(
       colors[vIdx * 3 + 1] = Math.min(1, ring.color.g * shade);
       colors[vIdx * 3 + 2] = Math.min(1, ring.color.b * shade);
 
-      windParams[vIdx * 2] = windFlex;
-      windParams[vIdx * 2 + 1] = windPhase;
+      windParams[vIdx * 3] = macroFlex;
+      windParams[vIdx * 3 + 1] = windPhase;
+      windParams[vIdx * 3 + 2] = 0.0;
       vIdx++;
     }
   }
@@ -991,7 +1116,7 @@ function buildLathedFruitSolid(
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 2));
+  geo.setAttribute('aWindParam', new THREE.BufferAttribute(windParams, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -999,7 +1124,7 @@ function buildLathedFruitSolid(
 
 /**
  * Authentic Abies upright cylindrical barrel-shaped fir cone (直立圓筒狀冷杉毬果),
- * perched strictly vertically upward atop upper-whorl boughs.
+ * perched strictly vertically upward atop upper-whorl boughs with its peduncle seated into the bark.
  */
 function buildUprightFirConeGeometry(spec: UprightConeSpec): THREE.BufferGeometry {
   const rng = new SeededRNG(spec.seed);
@@ -1019,7 +1144,7 @@ function buildUprightFirConeGeometry(spec: UprightConeSpec): THREE.BufferGeometr
   const r = spec.radius;
   const cone = buildLathedFruitSolid(
     [
-      { y: 0.0, r: r * 0.28, color: cDark },
+      { y: -0.008, r: r * 0.24, color: cDark },
       { y: h * 0.14, r: r * 0.92, color: cDark },
       { y: h * 0.34, r: r * 1.04, color: cMid, spikeRatio: 1.07 },
       { y: h * 0.56, r: r * 0.98, color: cMid, spikeRatio: 1.07 },
@@ -1049,12 +1174,14 @@ function attachRareShootFruit(
   fruitTone: 'red' | 'orange' | 'brown',
   attachPos: THREE.Vector3,
   twigColor: THREE.Color,
-  windFlex: number,
+  baseMacroFlex: number,
   windPhase: number,
   rng: SeededRNG,
   outWood: THREE.BufferGeometry[],
   outLeaves: THREE.BufferGeometry[],
 ): void {
+  const tipMacroFlex = baseMacroFlex + 0.035;
+
   // 1. PALMATE (Sweetgum / Liquidambar): spiky russet-brown globose capsule on a slender dangling stalk
   if (foliageType === 'palmate') {
     const stalkLen = rng.range(0.075, 0.115);
@@ -1062,7 +1189,16 @@ function attachRareShootFruit(
       .clone()
       .add(new THREE.Vector3(rng.range(-0.025, 0.025), -stalkLen, rng.range(-0.025, 0.025)));
     outWood.push(
-      buildPetiolePrism(attachPos, tip, 0.0024, 0.0018, twigColor, windFlex * 0.9, windPhase),
+      buildPetiolePrism(
+        attachPos,
+        tip,
+        0.0024,
+        0.0018,
+        twigColor,
+        baseMacroFlex,
+        tipMacroFlex,
+        windPhase,
+      ),
     );
 
     const r = rng.range(0.027, 0.034);
@@ -1077,7 +1213,7 @@ function attachRareShootFruit(
         { y: -r, r: r * 0.2, color: cDark },
       ],
       6,
-      windFlex,
+      tipMacroFlex,
       windPhase,
     );
     _posVec.copy(tip).add(new THREE.Vector3(0, -r * 0.85, 0));
@@ -1089,49 +1225,77 @@ function attachRareShootFruit(
     return;
   }
 
-  // 2. OAK (Quercus): 1–2 paired golden-chestnut acorns seated in wide pebbled gray-tan cupules
+  // 2. QUERCUS ROBUR (Pedunculate Oak): 1–2 acorns dangling from a signature long slender peduncle (stalk)
   if (foliageType === 'oak') {
-    const acornCount = rng.chance(0.58) ? 2 : 1;
-    const cupLight = new THREE.Color('#95876C');
-    const cupDark = new THREE.Color('#6C614C');
-    const nutBase = new THREE.Color(fruitTone === 'orange' ? '#C4732E' : '#AC6228');
-    const nutGlow = new THREE.Color('#DC9448');
+    const acornCount = rng.chance(0.68) ? 2 : 1;
+    const cupLight = new THREE.Color('#9A8C70');
+    const cupDark = new THREE.Color('#665B46');
+    const nutBase = new THREE.Color(fruitTone === 'orange' ? '#BE6F2B' : '#9E5924');
+    const nutGlow = new THREE.Color('#DFA052');
     const mucroDark = new THREE.Color('#3C281A');
 
+    // Signature long slender Quercus robur peduncle descending cleanly before forking to paired acorns
+    const mainPeduncleLen = rng.range(0.055, 0.088);
+    const peduncleMid = attachPos
+      .clone()
+      .add(new THREE.Vector3(rng.range(-0.014, 0.014), -mainPeduncleLen, rng.range(-0.014, 0.014)));
+    const midFlex = baseMacroFlex + 0.025;
+    outWood.push(
+      buildPetiolePrism(
+        attachPos,
+        peduncleMid,
+        0.0028,
+        0.0022,
+        twigColor,
+        baseMacroFlex,
+        midFlex,
+        windPhase,
+      ),
+    );
+
     for (let a = 0; a < acornCount; a++) {
-      const stalkLen = rng.range(0.032, 0.056);
-      const spread = acornCount > 1 ? (a === 0 ? -1 : 1) * rng.range(0.018, 0.03) : 0;
-      const tip = attachPos
+      const forkDrop = rng.range(0.016, 0.032);
+      const spread = acornCount > 1 ? (a === 0 ? -1 : 1) * rng.range(0.02, 0.032) : 0;
+      const tip = peduncleMid
         .clone()
         .add(
           new THREE.Vector3(
-            spread + rng.range(-0.01, 0.01),
-            -stalkLen,
-            rng.range(-0.016, 0.016),
+            spread + rng.range(-0.008, 0.008),
+            -forkDrop,
+            rng.range(-0.014, 0.014),
           ),
         );
       outWood.push(
-        buildPetiolePrism(attachPos, tip, 0.0034, 0.0026, twigColor, windFlex * 0.85, windPhase + a * 0.25),
+        buildPetiolePrism(
+          peduncleMid,
+          tip,
+          0.0024,
+          0.0021,
+          twigColor,
+          midFlex,
+          tipMacroFlex,
+          windPhase,
+        ),
       );
 
-      const r = rng.range(0.022, 0.027);
-      const len = r * 2.35;
+      const r = rng.range(0.021, 0.026);
+      const len = r * 2.45;
       const acorn = buildLathedFruitSolid(
         [
-          { y: 0, r: r * 0.34, color: cupDark },
-          { y: -len * 0.14, r: r * 0.96, color: cupLight, spikeRatio: 1.15 },
-          { y: -len * 0.32, r: r * 1.14, color: cupLight, spikeRatio: 1.16 },
-          { y: -len * 0.42, r: r * 1.04, color: cupDark },
-          { y: -len * 0.46, r: r * 0.88, color: nutBase },
+          { y: 0.003, r: r * 0.34, color: cupDark },
+          { y: -len * 0.14, r: r * 0.98, color: cupLight, spikeRatio: 1.16 },
+          { y: -len * 0.3, r: r * 1.14, color: cupLight, spikeRatio: 1.18 },
+          { y: -len * 0.4, r: r * 1.02, color: cupDark },
+          { y: -len * 0.45, r: r * 0.86, color: nutBase },
           { y: -len * 0.72, r: r * 0.92, color: nutGlow },
           { y: -len * 0.92, r: r * 0.56, color: nutBase },
-          { y: -len, r: r * 0.1, color: mucroDark },
+          { y: -len, r: r * 0.09, color: mucroDark },
         ],
         8,
-        windFlex,
-        windPhase + a * 0.3,
+        tipMacroFlex,
+        windPhase,
       );
-      _euler.set(rng.range(-0.26, 0.26), rng.range(0, Math.PI * 2), rng.range(-0.26, 0.26), 'YXZ');
+      _euler.set(rng.range(-0.28, 0.28), rng.range(0, Math.PI * 2), rng.range(-0.28, 0.28), 'YXZ');
       _quat.setFromEuler(_euler);
       _mat4.compose(tip, _quat, _scaleVec);
       acorn.applyMatrix4(_mat4);
@@ -1168,7 +1332,16 @@ function attachRareShootFruit(
         ),
       );
     outWood.push(
-      buildPetiolePrism(attachPos, tip, 0.0022, 0.0016, twigColor, windFlex * 0.9, windPhase + b * 0.3),
+      buildPetiolePrism(
+        attachPos,
+        tip,
+        0.0022,
+        0.0016,
+        twigColor,
+        baseMacroFlex,
+        tipMacroFlex,
+        windPhase,
+      ),
     );
 
     const r = rng.range(0.02, 0.026);
@@ -1181,10 +1354,10 @@ function attachRareShootFruit(
         { y: -r * 1.08, r: r * 0.16, color: colBase },
       ],
       6,
-      windFlex,
-      windPhase + b * 0.35,
+      tipMacroFlex,
+      windPhase,
     );
-    _posVec.copy(tip).add(new THREE.Vector3(0, -r * 0.9, 0));
+    _posVec.copy(tip).add(new THREE.Vector3(0, -r * 0.86, 0));
     _euler.set(0, rng.range(0, Math.PI * 2), 0);
     _quat.setFromEuler(_euler);
     _mat4.compose(_posVec, _quat, _scaleVec);
@@ -1219,10 +1392,14 @@ function buildFoliageShoot(
   outWood.push(
     buildBranchTube(
       {
+        id: -1,
+        parentId: shoot.parentBranchId,
         points: shoot.points,
         rStart: shoot.rStart,
         rEnd: shoot.rEnd,
         order: 4,
+        flexStart: shoot.flexStart,
+        flexEnd: shoot.flexEnd,
         windPhase: shoot.windPhase,
         shadeFactor: 0.78 + shoot.exposure * 0.25,
       },
@@ -1230,7 +1407,8 @@ function buildFoliageShoot(
     ),
   );
 
-  const twigCurve = new THREE.CatmullRomCurve3(shoot.points);
+  // Exact polygonal centerline matching buildBranchTube(order: 4) so zero chord-sagitta gaps occur
+  const twigSpine = new BranchSpine(shoot.points, 4);
   // Subtle crown-exposure luminance (inner crown leaves richer & deeper, sunlit outer crown brighter)
   const expLight = (shoot.exposure - 0.5) * 0.1;
 
@@ -1241,19 +1419,24 @@ function buildFoliageShoot(
     const upperOffsetPos = new THREE.Vector3();
 
     const populateFirTwigNeedles = (
-      curve: THREE.CatmullRomCurve3,
+      spine: BranchSpine,
+      rStart: number,
+      rEnd: number,
+      flexStart: number,
+      flexEnd: number,
       needleLenBase: number,
       needleHalfW: number,
       pairCount: number,
       includeUpperRank: boolean,
       apicalCount: number,
-      phaseOffset: number,
     ) => {
       for (let i = 0; i < pairCount; i++) {
         const nt = 0.05 + (i / Math.max(1, pairCount - 1)) * 0.91;
-        const nodePos = curve.getPointAt(nt);
-        const tangent = curve.getTangentAt(nt).normalize();
+        const nodePos = spine.getPointAt(nt);
+        const tangent = spine.getTangentAt(nt);
         const baseYaw = Math.atan2(tangent.x, tangent.z);
+        const nodeFlex = sampleLinearFlex(flexStart, flexEnd, nt);
+        const localR = sampleTaperedRadius(rStart, rEnd, nt);
 
         // Lush tapered feather silhouette (shorter at very base & apex, full along mid-shoot)
         const env = 0.6 + 0.46 * Math.sin(nt * Math.PI * 0.88 + 0.16);
@@ -1291,14 +1474,16 @@ function buildFoliageShoot(
             rng.range(-0.06, 0.22),
             _tmpColA,
             _tmpColB,
+            nodeFlex,
             shoot.windFlex,
-            shoot.windPhase + phaseOffset + i * 0.09 + side * 0.06,
+            shoot.windPhase,
           );
         }
 
         // Dense shorter forward-swept upper V-rank needles parting over the buff-brown twig spine
         if (includeUpperRank && i % 2 === 0 && nt < 0.9) {
-          upperOffsetPos.copy(nodePos).y += 0.0025;
+          upperOffsetPos.copy(nodePos);
+          upperOffsetPos.y += Math.min(0.0018, localR * 0.45);
           for (const side of [-1, 1]) {
             _tmpColA.copy(baseLeafColor).offsetHSL(0, 0.01, expLight + 0.02);
             _tmpColB.copy(tipLeafColor).offsetHSL(0.006, 0.02, expLight + 0.045);
@@ -1314,17 +1499,19 @@ function buildFoliageShoot(
               rng.range(0.08, 0.28),
               _tmpColA,
               _tmpColB,
+              nodeFlex,
               shoot.windFlex,
-              shoot.windPhase + phaseOffset + i * 0.11 + 0.35,
+              shoot.windPhase,
             );
           }
         }
       }
 
       // Crisp radiating apical needle fan capping the twig tip
-      const tipPos = curve.getPointAt(0.99);
-      const tipTan = curve.getTangentAt(0.99).normalize();
+      const tipPos = spine.getPointAt(0.99);
+      const tipTan = spine.getTangentAt(0.99);
       const tipYaw = Math.atan2(tipTan.x, tipTan.z);
+      const tipFlex = sampleLinearFlex(flexStart, flexEnd, 0.99);
       const apexAngles =
         apicalCount >= 5 ? [-0.56, -0.28, 0.0, 0.28, 0.56] : [-0.38, 0.0, 0.38];
       for (const angOff of apexAngles) {
@@ -1340,19 +1527,31 @@ function buildFoliageShoot(
           0.14,
           _tmpColA,
           _tmpColB,
+          tipFlex,
           shoot.windFlex,
-          shoot.windPhase + phaseOffset + 1.2,
+          shoot.windPhase,
         );
       }
     };
 
-    const mainLen = twigCurve.getLength();
+    const mainLen = twigSpine.getLength();
     const needleLenBase = shoot.leafScale; // ~0.08–0.115 m slender fir needles
     // Ultra-fine linear Abies needle proportion (~1 : 10.4 width-to-length ratio)
     const needleHalfW = needleLenBase * 0.048;
 
     // 1. Main central fir shoot densely packed with 24 opposite lateral pairs + 12 upper V-pairs + 5 apical
-    populateFirTwigNeedles(twigCurve, needleLenBase, needleHalfW, 24, true, 5, 0);
+    populateFirTwigNeedles(
+      twigSpine,
+      shoot.rStart,
+      shoot.rEnd,
+      shoot.flexStart,
+      shoot.flexEnd,
+      needleLenBase,
+      needleHalfW,
+      24,
+      true,
+      5,
+    );
 
     // 2. Three opposite pairs of flat planar herringbone lateral sub-twigs packed with fine crowded needles
     const subPairs = [
@@ -1362,9 +1561,15 @@ function buildFoliageShoot(
     ];
     for (let sp = 0; sp < subPairs.length; sp++) {
       const cfg = subPairs[sp];
-      const origin = twigCurve.getPointAt(cfg.t);
-      const tan = twigCurve.getTangentAt(cfg.t).normalize();
+      const origin = twigSpine.getPointAt(cfg.t);
+      const tan = twigSpine.getTangentAt(cfg.t);
       const baseYaw = Math.atan2(tan.x, tan.z);
+      const subFlexStart = sampleLinearFlex(shoot.flexStart, shoot.flexEnd, cfg.t);
+      const subFlexEnd = subFlexStart + 0.08;
+      const subRStart = Math.min(
+        0.0036,
+        sampleTaperedRadius(shoot.rStart, shoot.rEnd, cfg.t) * 0.95,
+      );
 
       for (const side of [-1, 1]) {
         const sYaw = baseYaw + side * (cfg.spread + rng.range(-0.08, 0.08));
@@ -1386,26 +1591,33 @@ function buildFoliageShoot(
         outWood.push(
           buildBranchTube(
             {
+              id: -1,
+              parentId: shoot.parentBranchId,
               points: [origin, sMid, sTip],
-              rStart: 0.0036,
+              rStart: subRStart,
               rEnd: 0.0018,
               order: 4,
-              windPhase: shoot.windPhase + sp * 0.35 + side * 0.18,
+              flexStart: subFlexStart,
+              flexEnd: subFlexEnd,
+              windPhase: shoot.windPhase,
               shadeFactor: 0.9,
             },
             twigColor,
           ),
         );
 
-        const subCurve = new THREE.CatmullRomCurve3([origin, sMid, sTip]);
+        const subSpine = new BranchSpine([origin, sMid, sTip], 4);
         populateFirTwigNeedles(
-          subCurve,
+          subSpine,
+          subRStart,
+          0.0018,
+          subFlexStart,
+          subFlexEnd,
           needleLenBase * (sp === 0 ? 0.94 : sp === 1 ? 0.86 : 0.78),
           needleHalfW * 0.94,
           cfg.pairs,
           cfg.upper,
           3,
-          (sp + 1) * 0.5 + side * 0.2,
         );
       }
     }
@@ -1416,12 +1628,19 @@ function buildFoliageShoot(
 
   // --- PINNATE COMPOUND SHOOT (Ash / Acacia / Golden Rain Tree) ---
   if (shoot.foliageType === 'pinnate') {
-    const frondNodes = [0.34, 0.66, 0.96];
+    const frondNodes = [0.24, 0.48, 0.72, 0.95];
+    const leafFwd = new THREE.Vector3();
     for (let n = 0; n < frondNodes.length; n++) {
       const nodeT = frondNodes[n];
-      const nodePos = twigCurve.getPointAt(nodeT);
-      const tangent = twigCurve.getTangentAt(nodeT).normalize();
+      const nodePos = twigSpine.getPointAt(nodeT);
+      const tangent = twigSpine.getTangentAt(nodeT);
       const baseYaw = Math.atan2(tangent.x, tangent.z);
+      const rachisFlexStart = sampleLinearFlex(shoot.flexStart, shoot.flexEnd, nodeT);
+      const rachisFlexEnd = rachisFlexStart + 0.09;
+      const rachisRStart = Math.min(
+        0.0042,
+        sampleTaperedRadius(shoot.rStart, shoot.rEnd, nodeT) * 0.95,
+      );
 
       // Opposite pair at lower nodes, terminal frond at apex
       const sides = n === frondNodes.length - 1 ? [0] : [-1, 1];
@@ -1450,27 +1669,32 @@ function buildFoliageShoot(
         outWood.push(
           buildBranchTube(
             {
+              id: -1,
+              parentId: shoot.parentBranchId,
               points: [nodePos, rMid, rTip],
-              rStart: 0.0042,
+              rStart: rachisRStart,
               rEnd: 0.0018,
               order: 4,
-              windPhase: shoot.windPhase + n * 0.4 + side * 0.2,
+              flexStart: rachisFlexStart,
+              flexEnd: rachisFlexEnd,
+              windPhase: shoot.windPhase,
               shadeFactor: 0.92,
             },
             twigColor,
           ),
         );
 
-        const rachisCurve = new THREE.CatmullRomCurve3([nodePos, rMid, rTip]);
-        const pairs = rng.int(5, 7);
-        const lfLenBase = shoot.leafScale * 0.68;
+        const rachisSpine = new BranchSpine([nodePos, rMid, rTip], 4);
+        const pairs = rng.int(6, 8);
+        const lfLenBase = shoot.leafScale * 0.78;
 
         for (let p = 0; p < pairs; p++) {
           const lt = 0.2 + (p / pairs) * 0.72;
-          const pt = rachisCurve.getPointAt(lt);
-          const rtang = rachisCurve.getTangentAt(lt).normalize();
+          const pt = rachisSpine.getPointAt(lt);
+          const rtang = rachisSpine.getTangentAt(lt);
           const rYaw = Math.atan2(rtang.x, rtang.z);
           const env = Math.sin(lt * Math.PI * 0.92 + 0.12);
+          const lfMacroFlex = sampleLinearFlex(rachisFlexStart, rachisFlexEnd, lt);
 
           for (const lSide of [-1, 1]) {
             _tmpColA
@@ -1487,13 +1711,15 @@ function buildFoliageShoot(
               rng.range(0.16, 0.34),
               _tmpColA,
               _tmpColB,
-              shoot.windFlex,
-              shoot.windPhase + p * 0.28 + lSide * 0.15,
+              lfMacroFlex,
+              shoot.windFlex * 0.75,
+              shoot.windPhase,
             );
             const yaw = rYaw + lSide * (Math.PI * 0.42 + rng.range(-0.1, 0.1));
             _euler.set(rng.range(-0.18, 0.22), yaw, lSide * rng.range(-0.15, 0.18), 'YXZ');
             _quat.setFromEuler(_euler);
-            _posVec.copy(pt);
+            leafFwd.set(0, 0, 1).applyQuaternion(_quat);
+            _posVec.copy(pt).addScaledVector(leafFwd, -0.003);
             _mat4.compose(_posVec, _quat, _scaleVec);
             leaf.applyMatrix4(_mat4);
             outLeaves.push(leaf);
@@ -1509,25 +1735,28 @@ function buildFoliageShoot(
           0.22,
           _tmpColA,
           _tmpColB,
-          shoot.windFlex,
-          shoot.windPhase + 1.1,
+          rachisFlexEnd,
+          shoot.windFlex * 0.75,
+          shoot.windPhase,
         );
         _euler.set(rng.range(-0.12, 0.24), frondYaw, rng.range(-0.12, 0.12), 'YXZ');
         _quat.setFromEuler(_euler);
-        _posVec.copy(rTip);
+        leafFwd.set(0, 0, 1).applyQuaternion(_quat);
+        _posVec.copy(rachisSpine.getPointAt(1.0)).addScaledVector(leafFwd, -0.003);
         _mat4.compose(_posVec, _quat, _scaleVec);
         termLeaf.applyMatrix4(_mat4);
         outLeaves.push(termLeaf);
       }
     }
     if (shoot.hasFruit) {
+      const ft = rng.range(0.45, 0.78);
       attachRareShootFruit(
         'pinnate',
         shoot.fruitTone ?? 'orange',
-        twigCurve.getPointAt(rng.range(0.45, 0.78)),
+        twigSpine.getPointAt(ft),
         twigColor,
-        shoot.windFlex,
-        shoot.windPhase + 1.5,
+        sampleLinearFlex(shoot.flexStart, shoot.flexEnd, ft),
+        shoot.windPhase,
         rng,
         outWood,
         outLeaves,
@@ -1538,12 +1767,14 @@ function buildFoliageShoot(
 
   // --- PALMATE MAPLE / SWEETGUM SHOOT (Opposite paired phyllotaxis + long slender petioles) ---
   if (shoot.foliageType === 'palmate') {
-    const nodeCount = rng.int(3, 4);
+    const nodeCount = rng.int(4, 5);
     for (let n = 0; n < nodeCount; n++) {
-      const nt = 0.22 + (n / Math.max(1, nodeCount - 1)) * 0.76;
-      const nodePos = twigCurve.getPointAt(nt);
-      const tangent = twigCurve.getTangentAt(nt).normalize();
+      const nt = 0.22 + (n / Math.max(1, nodeCount - 1)) * 0.75;
+      const nodePos = twigSpine.getPointAt(nt);
+      const tangent = twigSpine.getTangentAt(nt);
       const baseYaw = Math.atan2(tangent.x, tangent.z);
+      const petFlexStart = sampleLinearFlex(shoot.flexStart, shoot.flexEnd, nt);
+      const petFlexEnd = petFlexStart + 0.035;
 
       // Opposite pairs along twig + small apical fan
       const offsets =
@@ -1570,8 +1801,9 @@ function buildFoliageShoot(
             0.0038,
             0.0022,
             twigColor,
-            shoot.windFlex,
-            shoot.windPhase + n * 0.4 + k * 0.25,
+            petFlexStart,
+            petFlexEnd,
+            shoot.windPhase,
           ),
         );
 
@@ -1582,14 +1814,15 @@ function buildFoliageShoot(
           .copy(tipLeafColor)
           .offsetHSL(rng.range(-0.018, 0.018), rng.range(-0.04, 0.05), expLight + rng.range(-0.03, 0.05));
 
-        const rLeaf = shoot.leafScale * rng.range(0.68, 0.92);
+        const rLeaf = shoot.leafScale * rng.range(0.78, 1.05);
         const leaf = buildDetailedPalmateLeaf(
           rLeaf,
           rng.range(0.14, 0.36),
           _tmpColA,
           _tmpColB,
-          shoot.windFlex,
-          shoot.windPhase + n * 0.45 + k * 0.3,
+          petFlexEnd,
+          shoot.windFlex * 0.85,
+          shoot.windPhase,
           shoot.seed + n * 17 + k * 5,
         );
 
@@ -1603,13 +1836,14 @@ function buildFoliageShoot(
       }
     }
     if (shoot.hasFruit) {
+      const ft = rng.range(0.42, 0.82);
       attachRareShootFruit(
         'palmate',
         shoot.fruitTone ?? 'brown',
-        twigCurve.getPointAt(rng.range(0.42, 0.82)),
+        twigSpine.getPointAt(ft),
         twigColor,
-        shoot.windFlex,
-        shoot.windPhase + 1.4,
+        sampleLinearFlex(shoot.flexStart, shoot.flexEnd, ft),
+        shoot.windPhase,
         rng,
         outWood,
         outLeaves,
@@ -1618,24 +1852,30 @@ function buildFoliageShoot(
     return;
   }
 
-  // --- OAK (Quercus) SHOOT: knobby gray-brown twig + short-petioled lateral leaves + 5-leaf terminal rosette ---
+  // --- QUERCUS ROBUR (European / Pedunculate Oak) SHOOT ---
+  // Knobby zig-zag twig + nearly sessile auriculate lateral leaves + dense 5–6-leaf terminal rosette
+  // with occasional bright sunlit Lammas-flush young leaves on exposed outer shoots
+  const leafFwd = new THREE.Vector3();
   if (shoot.foliageType === 'oak') {
-    const lateralCount = rng.int(3, 5);
+    const lateralCount = rng.int(6, 8);
     const startSide = rng.chance(0.5) ? 1 : -1;
+    const isLammasFlush = shoot.exposure > 0.62 && rng.chance(0.32);
 
     for (let i = 0; i < lateralCount; i++) {
-      const nt = 0.24 + (i / Math.max(1, lateralCount)) * 0.62;
-      const nodePos = twigCurve.getPointAt(nt);
-      const tangent = twigCurve.getTangentAt(nt).normalize();
+      const nt = 0.22 + (i / Math.max(1, lateralCount)) * 0.64;
+      const nodePos = twigSpine.getPointAt(nt);
+      const tangent = twigSpine.getTangentAt(nt);
       const baseYaw = Math.atan2(tangent.x, tangent.z);
+      const petFlexStart = sampleLinearFlex(shoot.flexStart, shoot.flexEnd, nt);
+      const petFlexEnd = petFlexStart + 0.025;
 
       const side = i % 2 === 0 ? startSide : -startSide;
-      const yaw = baseYaw + side * rng.range(0.72, 1.32);
-      // Oak leaves sit on short, stout petioles close to the knobby woody twig
-      const petioleLen = shoot.leafScale * rng.range(0.09, 0.16);
+      const yaw = baseYaw + side * rng.range(0.68, 1.38);
+      // Quercus robur leaves are nearly sessile (very short, stout 3–7 mm petioles close to the knobby twig)
+      const petioleLen = shoot.leafScale * rng.range(0.055, 0.1);
       const petDir = new THREE.Vector3(
         Math.sin(yaw),
-        rng.range(0.04, 0.24),
+        rng.range(0.02, 0.26),
         Math.cos(yaw),
       ).normalize();
       const bladeBase = nodePos.clone().addScaledVector(petDir, petioleLen);
@@ -1644,102 +1884,134 @@ function buildFoliageShoot(
         buildPetiolePrism(
           nodePos,
           bladeBase,
-          0.0042,
+          0.004,
           0.0026,
           twigColor,
-          shoot.windFlex,
-          shoot.windPhase + i * 0.32,
+          petFlexStart,
+          petFlexEnd,
+          shoot.windPhase,
         ),
       );
 
       _tmpColA
         .copy(baseLeafColor)
-        .offsetHSL(rng.range(-0.015, 0.016), rng.range(-0.04, 0.05), expLight + rng.range(-0.035, 0.04));
+        .offsetHSL(
+          rng.range(-0.015, 0.016),
+          rng.range(-0.04, 0.05),
+          expLight + rng.range(-0.04, 0.04),
+        );
       _tmpColB
         .copy(tipLeafColor)
-        .offsetHSL(rng.range(-0.015, 0.018), rng.range(-0.03, 0.05), expLight + rng.range(-0.025, 0.05));
+        .offsetHSL(
+          rng.range(-0.015, 0.018),
+          rng.range(-0.03, 0.05),
+          expLight + rng.range(-0.025, 0.05),
+        );
 
-      const leafLen = shoot.leafScale * (0.94 + 0.24 * Math.sin(nt * Math.PI)) * rng.range(0.88, 1.15);
+      const leafLen =
+        shoot.leafScale * (0.9 + 0.26 * Math.sin(nt * Math.PI)) * rng.range(0.86, 1.16);
       const leaf = buildDetailedOakLeaf(
-        leafLen * 1.18,
-        leafLen * rng.range(0.42, 0.5),
-        rng.range(0.14, 0.3),
+        leafLen * 1.16,
+        leafLen * rng.range(0.42, 0.51),
+        rng.range(0.14, 0.32),
         _tmpColA,
         _tmpColB,
-        shoot.windFlex,
-        shoot.windPhase + i * 0.36,
+        petFlexEnd,
+        shoot.windFlex * 0.78,
+        shoot.windPhase,
         shoot.seed + i * 19,
       );
 
-      _euler.set(rng.range(-0.22, 0.26), yaw, side * rng.range(-0.2, 0.2), 'YXZ');
+      // Natural dome-like phyllotaxis pitch & slight roll so clusters read plush and volumetric from below
+      _euler.set(rng.range(-0.28, 0.32), yaw, side * rng.range(-0.24, 0.24), 'YXZ');
       _quat.setFromEuler(_euler);
-      _posVec.copy(bladeBase);
+      leafFwd.set(0, 0, 1).applyQuaternion(_quat);
+      _posVec.copy(bladeBase).addScaledVector(leafFwd, -0.004);
       _mat4.compose(_posVec, _quat, _scaleVec);
       leaf.applyMatrix4(_mat4);
       outLeaves.push(leaf);
     }
 
-    // Iconic Oak star-like terminal cluster (4–5 radiating deeply lobed leaves at shoot apex)
-    const tipPos = twigCurve.getPointAt(0.98);
-    const tipTan = twigCurve.getTangentAt(0.98).normalize();
+    // Iconic Quercus robur crowded terminal rosette (5–6 radiating deeply lobed leaves at shoot apex)
+    const tipPos = twigSpine.getPointAt(0.97);
+    const tipTan = twigSpine.getTangentAt(0.97);
     const tipYaw = Math.atan2(tipTan.x, tipTan.z);
-    const rosetteAngles = rng.chance(0.55)
-      ? [-1.32, -0.62, 0.0, 0.62, 1.32]
-      : [-1.12, -0.38, 0.38, 1.12];
+    const tipFlexStart = sampleLinearFlex(shoot.flexStart, shoot.flexEnd, 0.97);
+    const tipFlexEnd = tipFlexStart + 0.025;
+    const rosetteAngles = rng.chance(0.5)
+      ? [-1.8, -1.2, -0.6, 0.0, 0.6, 1.2, 1.8]
+      : [-1.62, -0.96, -0.32, 0.32, 0.96, 1.62];
 
     for (let k = 0; k < rosetteAngles.length; k++) {
-      const yaw = tipYaw + rosetteAngles[k] + rng.range(-0.16, 0.16);
-      const petioleLen = shoot.leafScale * rng.range(0.08, 0.14);
-      const petDir = new THREE.Vector3(Math.sin(yaw), rng.range(0.06, 0.22), Math.cos(yaw)).normalize();
+      const yaw = tipYaw + rosetteAngles[k] + rng.range(-0.15, 0.15);
+      const petioleLen = shoot.leafScale * rng.range(0.048, 0.09);
+      const petDir = new THREE.Vector3(Math.sin(yaw), rng.range(0.04, 0.26), Math.cos(yaw)).normalize();
       const bladeBase = tipPos.clone().addScaledVector(petDir, petioleLen);
 
       outWood.push(
         buildPetiolePrism(
           tipPos,
           bladeBase,
-          0.0038,
-          0.0024,
+          0.0036,
+          0.0023,
           twigColor,
-          shoot.windFlex,
-          shoot.windPhase + 1.8 + k * 0.22,
+          tipFlexStart,
+          tipFlexEnd,
+          shoot.windPhase,
         ),
       );
 
+      // Exposed outer shoots occasionally show warm chartreuse-lime Lammas flush young terminal leaves
+      const flushHue = isLammasFlush ? -0.022 : 0;
+      const flushLight = isLammasFlush ? 0.065 : 0;
       _tmpColA
         .copy(baseLeafColor)
-        .offsetHSL(rng.range(-0.012, 0.015), 0.01, expLight + 0.015 + rng.range(-0.02, 0.03));
+        .offsetHSL(
+          flushHue + rng.range(-0.012, 0.015),
+          isLammasFlush ? 0.06 : 0.01,
+          expLight + flushLight + 0.012 + rng.range(-0.02, 0.03),
+        );
       _tmpColB
         .copy(tipLeafColor)
-        .offsetHSL(rng.range(-0.01, 0.016), 0.03, expLight + 0.04 + rng.range(-0.02, 0.03));
+        .offsetHSL(
+          flushHue + rng.range(-0.01, 0.016),
+          isLammasFlush ? 0.08 : 0.03,
+          expLight + flushLight + 0.035 + rng.range(-0.02, 0.03),
+        );
 
-      const leafLen = shoot.leafScale * (k === Math.floor(rosetteAngles.length / 2) ? 1.08 : 0.92) * rng.range(0.88, 1.14);
+      const isCenter = Math.abs(rosetteAngles[k]) < 0.4;
+      const leafLen =
+        shoot.leafScale * (isCenter ? 1.06 : 0.9) * (isLammasFlush ? 0.92 : 1.0) * rng.range(0.86, 1.14);
       const leaf = buildDetailedOakLeaf(
-        leafLen * 1.15,
-        leafLen * rng.range(0.41, 0.49),
-        rng.range(0.14, 0.28),
+        leafLen * 1.14,
+        leafLen * rng.range(0.41, 0.5),
+        rng.range(0.14, 0.3),
         _tmpColA,
         _tmpColB,
-        shoot.windFlex,
-        shoot.windPhase + 2.0 + k * 0.24,
+        tipFlexEnd,
+        shoot.windFlex * 0.78,
+        shoot.windPhase,
         shoot.seed + 140 + k * 11,
       );
 
-      _euler.set(rng.range(-0.18, 0.26), yaw, rng.range(-0.2, 0.2), 'YXZ');
+      _euler.set(rng.range(-0.22, 0.3), yaw, rng.range(-0.24, 0.24), 'YXZ');
       _quat.setFromEuler(_euler);
-      _posVec.copy(bladeBase);
+      leafFwd.set(0, 0, 1).applyQuaternion(_quat);
+      _posVec.copy(bladeBase).addScaledVector(leafFwd, -0.004);
       _mat4.compose(_posVec, _quat, _scaleVec);
       leaf.applyMatrix4(_mat4);
       outLeaves.push(leaf);
     }
 
     if (shoot.hasFruit) {
+      const ft = rng.range(0.55, 0.88);
       attachRareShootFruit(
         'oak',
         shoot.fruitTone ?? 'brown',
-        twigCurve.getPointAt(rng.range(0.55, 0.88)),
+        twigSpine.getPointAt(ft),
         twigColor,
-        shoot.windFlex,
-        shoot.windPhase + 1.6,
+        sampleLinearFlex(shoot.flexStart, shoot.flexEnd, ft),
+        shoot.windPhase,
         rng,
         outWood,
         outLeaves,
@@ -1749,16 +2021,17 @@ function buildFoliageShoot(
   }
 
   // --- BROADLEAF (Camphor / Beech) SHOOT ---
-  // Alternate staggered phyllotaxis along the curved twig + terminal rosette spray of 3 leaves
-  const isOak = false;
-  const lateralNodes = rng.int(6, 9);
+  // Dense staggered phyllotaxis along the curved twig + terminal rosette spray
+  const lateralNodes = rng.int(10, 13);
   const startSide = rng.chance(0.5) ? 1 : -1;
 
   for (let i = 0; i < lateralNodes; i++) {
     const nt = 0.14 + (i / Math.max(1, lateralNodes)) * 0.8;
-    const nodePos = twigCurve.getPointAt(nt);
-    const tangent = twigCurve.getTangentAt(nt).normalize();
+    const nodePos = twigSpine.getPointAt(nt);
+    const tangent = twigSpine.getTangentAt(nt);
     const baseYaw = Math.atan2(tangent.x, tangent.z);
+    const petFlexStart = sampleLinearFlex(shoot.flexStart, shoot.flexEnd, nt);
+    const petFlexEnd = petFlexStart + 0.03;
 
     const side = i % 2 === 0 ? startSide : -startSide;
     const yaw = baseYaw + side * rng.range(0.62, 1.24);
@@ -1777,8 +2050,9 @@ function buildFoliageShoot(
         0.0036,
         0.0022,
         twigColor,
-        shoot.windFlex,
-        shoot.windPhase + i * 0.35,
+        petFlexStart,
+        petFlexEnd,
+        shoot.windPhase,
       ),
     );
 
@@ -1792,43 +2066,36 @@ function buildFoliageShoot(
     const sizeEnv = 0.84 + 0.3 * Math.sin(nt * Math.PI * 0.85);
     const leafLen = shoot.leafScale * sizeEnv * rng.range(0.86, 1.18);
 
-    const leaf = isOak
-      ? buildDetailedOakLeaf(
-          leafLen * 1.15,
-          leafLen * 0.42,
-          rng.range(0.14, 0.34),
-          _tmpColA,
-          _tmpColB,
-          shoot.windFlex,
-          shoot.windPhase + i * 0.38,
-          shoot.seed + i * 13,
-        )
-      : buildDetailedBroadleaf(
-          leafLen * 1.06,
-          leafLen * rng.range(0.32, 0.41),
-          rng.range(0.14, 0.38),
-          rng.range(-0.18, 0.18),
-          0.07,
-          _tmpColA,
-          _tmpColB,
-          shoot.windFlex,
-          shoot.windPhase + i * 0.38,
-          shoot.seed + i * 13,
-        );
+    const leaf = buildDetailedBroadleaf(
+      leafLen * 1.06,
+      leafLen * rng.range(0.32, 0.41),
+      rng.range(0.14, 0.38),
+      rng.range(-0.18, 0.18),
+      0.07,
+      _tmpColA,
+      _tmpColB,
+      petFlexEnd,
+      shoot.windFlex * 0.85,
+      shoot.windPhase,
+      shoot.seed + i * 13,
+    );
 
     _euler.set(rng.range(-0.24, 0.3), yaw, side * rng.range(-0.22, 0.22), 'YXZ');
     _quat.setFromEuler(_euler);
-    _posVec.copy(bladeBase);
+    leafFwd.set(0, 0, 1).applyQuaternion(_quat);
+    _posVec.copy(bladeBase).addScaledVector(leafFwd, -0.004);
     _mat4.compose(_posVec, _quat, _scaleVec);
     leaf.applyMatrix4(_mat4);
     outLeaves.push(leaf);
   }
 
-  // Terminal apical fan (2-3 clustered crown-tip leaves like real oak/beech shoots)
-  const tipPos = twigCurve.getPointAt(0.99);
-  const tipTan = twigCurve.getTangentAt(0.99).normalize();
+  // Terminal apical fan (3 clustered crown-tip leaves like real camphor/beech shoots)
+  const tipPos = twigSpine.getPointAt(0.97);
+  const tipTan = twigSpine.getTangentAt(0.97);
   const tipYaw = Math.atan2(tipTan.x, tipTan.z);
-  const apexAngles = isOak ? [-0.62, 0.0, 0.62] : [-0.48, 0.0, 0.48];
+  const tipFlexStart = sampleLinearFlex(shoot.flexStart, shoot.flexEnd, 0.97);
+  const tipFlexEnd = tipFlexStart + 0.03;
+  const apexAngles = [-0.48, 0.0, 0.48];
 
   for (let k = 0; k < apexAngles.length; k++) {
     const yaw = tipYaw + apexAngles[k] + rng.range(-0.16, 0.16);
@@ -1843,8 +2110,9 @@ function buildFoliageShoot(
         0.0032,
         0.002,
         twigColor,
-        shoot.windFlex,
-        shoot.windPhase + 2.1 + k * 0.2,
+        tipFlexStart,
+        tipFlexEnd,
+        shoot.windPhase,
       ),
     );
 
@@ -1852,46 +2120,38 @@ function buildFoliageShoot(
     _tmpColB.copy(tipLeafColor).offsetHSL(0.01, 0.02, expLight + 0.05);
 
     const leafLen = shoot.leafScale * (k === 1 ? 0.98 : 0.84) * rng.range(0.9, 1.1);
-    const leaf = isOak
-      ? buildDetailedOakLeaf(
-          leafLen * 1.12,
-          leafLen * 0.4,
-          0.22,
-          _tmpColA,
-          _tmpColB,
-          shoot.windFlex,
-          shoot.windPhase + 2.2 + k * 0.25,
-          shoot.seed + 100 + k,
-        )
-      : buildDetailedBroadleaf(
-          leafLen,
-          leafLen * 0.36,
-          0.24,
-          rng.range(-0.12, 0.12),
-          0.07,
-          _tmpColA,
-          _tmpColB,
-          shoot.windFlex,
-          shoot.windPhase + 2.2 + k * 0.25,
-          shoot.seed + 100 + k,
-        );
+    const leaf = buildDetailedBroadleaf(
+      leafLen,
+      leafLen * 0.36,
+      0.24,
+      rng.range(-0.12, 0.12),
+      0.07,
+      _tmpColA,
+      _tmpColB,
+      tipFlexEnd,
+      shoot.windFlex * 0.85,
+      shoot.windPhase,
+      shoot.seed + 100 + k,
+    );
 
     _euler.set(rng.range(-0.18, 0.26), yaw, rng.range(-0.18, 0.18), 'YXZ');
     _quat.setFromEuler(_euler);
-    _posVec.copy(bladeBase);
+    leafFwd.set(0, 0, 1).applyQuaternion(_quat);
+    _posVec.copy(bladeBase).addScaledVector(leafFwd, -0.004);
     _mat4.compose(_posVec, _quat, _scaleVec);
     leaf.applyMatrix4(_mat4);
     outLeaves.push(leaf);
   }
 
   if (shoot.hasFruit) {
+    const ft = rng.range(0.38, 0.78);
     attachRareShootFruit(
       shoot.foliageType,
-      shoot.fruitTone ?? (isOak ? 'brown' : 'red'),
-      twigCurve.getPointAt(rng.range(0.38, 0.78)),
+      shoot.fruitTone ?? 'red',
+      twigSpine.getPointAt(ft),
       twigColor,
-      shoot.windFlex,
-      shoot.windPhase + 1.7,
+      sampleLinearFlex(shoot.flexStart, shoot.flexEnd, ft),
+      shoot.windPhase,
       rng,
       outWood,
       outLeaves,
@@ -1983,10 +2243,10 @@ function generateConiferTreeSkeleton(
 ): TreeSkeletonBlueprint {
   const crownHeightM =
     stratum === 0
-      ? rng.range(5.8, 7.8)
+      ? rng.range(11.2, 13.8)
       : stratum === 1
-        ? rng.range(9.2, 12.6)
-        : rng.range(13.0, 16.4);
+        ? rng.range(15.2, 19.2)
+        : rng.range(19.6, 23.6);
 
   const trunkBaseR =
     stratum === 0
@@ -2031,40 +2291,86 @@ function generateConiferTreeSkeleton(
     [0.35, 0.72, trunkBaseR * 0.69, trunkBaseR * 0.34, 0.84],
     [0.71, 1.0, trunkBaseR * 0.35, 0.022, 0.92],
   ] as const;
-  for (const [tA, tB, rA, rB, shade] of segT) {
+
+  const trunkSegs: Array<{
+    id: number;
+    tA: number;
+    tB: number;
+    rA: number;
+    rB: number;
+    flexA: number;
+    flexB: number;
+    spine: BranchSpine;
+  }> = [];
+
+  for (let si = 0; si < segT.length; si++) {
+    const [tA, tB, rA, rB, shade] = segT[si];
     const pts = [
       trunkCurve.getPointAt(tA),
       trunkCurve.getPointAt(tA + (tB - tA) * 0.34),
       trunkCurve.getPointAt(tA + (tB - tA) * 0.68),
       trunkCurve.getPointAt(tB),
     ];
+    const flexA = 0.22 * Math.pow(tA, 1.35);
+    const flexB = 0.22 * Math.pow(tB, 1.35);
+    const id = branches.length;
     branches.push({
+      id,
+      parentId: si === 0 ? null : trunkSegs[si - 1].id,
       points: pts,
       rStart: rA,
       rEnd: rB,
       order: 0,
+      flexStart: flexA,
+      flexEnd: flexB,
       windPhase,
       shadeFactor: shade,
     });
+    trunkSegs.push({
+      id,
+      tA,
+      tB,
+      rA,
+      rB,
+      flexA,
+      flexB,
+      spine: new BranchSpine(pts, 0),
+    });
   }
 
-  // Height-aware fir needle length so comb-like fringes stay razor-sharp against daylight sky
-  const needleScaleBase = rng.range(0.088, 0.108) * (0.76 + (crownHeightM / 11.5) * 0.38);
+  const sampleTrunk = (globalT: number) => {
+    const tc = Math.max(0, Math.min(0.99, globalT));
+    const seg =
+      tc <= trunkSegs[0].tB
+        ? trunkSegs[0]
+        : tc <= trunkSegs[1].tB
+          ? trunkSegs[1]
+          : trunkSegs[2];
+    const localT = Math.max(0, Math.min(1, (tc - seg.tA) / (seg.tB - seg.tA)));
+    return {
+      branchId: seg.id,
+      pos: seg.spine.getPointAt(localT),
+      radius: sampleTaperedRadius(seg.rA, seg.rB, localT),
+      flex: sampleLinearFlex(seg.flexA, seg.flexB, localT),
+    };
+  };
 
-  // 2. Regular Tiered Whorls of Sweeping Horizontal Primary Boughs (輪生層狀枝)
+  // Height-aware fir needle length so comb-like fringes read lush and crisp against daylight sky
+  const needleScaleBase = rng.range(0.105, 0.13) * (0.76 + (crownHeightM / 13.5) * 0.36);
+
+  // 2. Clean Tiered Whorls of Sweeping Horizontal Primary Boughs (fewer woody whorls, fuller fir fronds)
   const whorlCount =
-    stratum === 0 ? rng.int(5, 6) : difficulty >= 3 ? rng.int(6, 7) : rng.int(5, 6);
-  const lowestWhorlT = rng.range(0.32, 0.4);
-  const highestWhorlT = 0.92;
-  const maxBoughReach = crownHeightM * rng.range(0.36, 0.48);
+    stratum === 0 ? 4 : difficulty >= 3 ? rng.int(4, 5) : 4;
+  const lowestWhorlT = rng.range(0.44, 0.52);
+  const highestWhorlT = 0.93;
+  const maxBoughReach = crownHeightM * rng.range(0.4, 0.52);
 
   for (let w = 0; w < whorlCount; w++) {
     const hFrac = whorlCount > 1 ? w / (whorlCount - 1) : 0; // 0 = bottom whorl -> 1 = top whorl
     const trunkT = lowestWhorlT + hFrac * (highestWhorlT - lowestWhorlT);
-    const whorlOrigin = trunkCurve.getPointAt(trunkT);
     // Conical spire profile: widest at lower whorls, gracefully tapered toward leader apex
     const conicalFactor = Math.pow(1 - hFrac * 0.76, 0.86);
-    const boughsInWhorl = hFrac > 0.78 ? 4 : rng.int(4, 5);
+    const boughsInWhorl = hFrac > 0.78 ? 3 : rng.int(3, 4);
     const whorlAzOffset = inwardAngle + w * 0.68 + rng.range(-0.18, 0.18);
 
     for (let b = 0; b < boughsInWhorl; b++) {
@@ -2075,9 +2381,13 @@ function generateConiferTreeSkeleton(
       const reachBias = 0.94 + 0.28 * inwardAlign;
       const bReach = maxBoughReach * conicalFactor * reachBias * rng.range(0.88, 1.12);
 
+      // Sample directly on the rendered trunk spine so boughs NEVER float off the leaning spire
+      const bTrunkT = Math.max(0.28, Math.min(0.95, trunkT + rng.range(-0.012, 0.012)));
+      const trunkAttach = sampleTrunk(bTrunkT);
+      const bStart = trunkAttach.pos;
+
       // Lower boughs depart gently drooping; upper whorl boughs angle slightly upward
       const endDropY = bReach * (hFrac * 0.24 - 0.08);
-      const bStart = whorlOrigin.clone().add(new THREE.Vector3(0, rng.range(-0.08, 0.08), 0));
       const bEnd = new THREE.Vector3(
         bStart.x + Math.sin(bAz) * bReach,
         bStart.y + endDropY,
@@ -2088,39 +2398,56 @@ function generateConiferTreeSkeleton(
       const tipLift = bReach * (0.06 + hFrac * 0.12);
       const bPts = buildFirBoughPoints(bStart, bEnd, midSag, tipLift, bReach * 0.05, rng);
 
-      const boughR = Math.max(0.016, trunkBaseR * (0.28 - hFrac * 0.16) * rng.range(0.88, 1.12));
+      const boughR = Math.min(
+        trunkAttach.radius * 0.88,
+        Math.max(0.016, trunkBaseR * (0.28 - hFrac * 0.16) * rng.range(0.88, 1.12)),
+      );
+      const boughREnd = Math.max(0.0065, boughR * 0.26);
+      const bFlexStart = trunkAttach.flex;
+      const bFlexEnd = bFlexStart + 0.22;
+      const boughId = branches.length;
+
       branches.push({
+        id: boughId,
+        parentId: trunkAttach.branchId,
         points: bPts,
         rStart: boughR,
-        rEnd: Math.max(0.0065, boughR * 0.26),
+        rEnd: boughREnd,
         order: 1,
-        windPhase: windPhase + w * 0.42 + b * 0.55,
+        flexStart: bFlexStart,
+        flexEnd: bFlexEnd,
+        windPhase,
         shadeFactor: 0.82 + hFrac * 0.12,
       });
 
-      const bCurve = new THREE.CatmullRomCurve3(bPts);
+      const bSpine = new BranchSpine(bPts, 1);
 
-      // Rare Easter egg: sparse strictly upright cylindrical cones perched atop upper-whorl boughs
+      // Rare Easter egg: sparse strictly upright cylindrical cones perched snugly atop upper-whorl boughs
       if (hasRareFruit && hFrac >= 0.45 && inwardAlign > -0.25 && rng.chance(0.55)) {
         const coneT = rng.range(0.32, 0.72);
-        const coneBase = bCurve.getPointAt(coneT).add(new THREE.Vector3(0, boughR * 0.45, 0));
+        const localBoughR = sampleTaperedRadius(boughR, boughREnd, coneT);
+        const coneBase = bSpine.getPointAt(coneT).add(new THREE.Vector3(0, localBoughR * 0.35, 0));
         uprightCones.push({
+          parentBranchId: boughId,
           pos: coneBase,
           radius: rng.range(0.032, 0.041),
           height: rng.range(0.105, 0.135),
-          windFlex: 0.35 + coneT * 0.45,
-          windPhase: windPhase + w * 0.42 + b * 0.55,
+          windFlex: sampleLinearFlex(bFlexStart, bFlexEnd, coneT),
+          windPhase,
           seed: Math.floor(rng.next() * 0xffffffff) >>> 0,
         });
       }
 
-      // 3. Flat Planar Herringbone Opposite Secondary Limbs (Order 2)
-      const secPairs = hFrac < 0.45 ? 3 : hFrac < 0.78 ? 2 : 1;
+      // 3. Clean Planar Herringbone Opposite Secondary Limbs (Order 2)
+      const secPairs = hFrac < 0.45 ? 2 : 1;
       for (let sp = 0; sp < secPairs; sp++) {
         const attachT = 0.24 + (sp / Math.max(1, secPairs)) * 0.56;
-        const sOrigin = bCurve.getPointAt(attachT);
-        const bTan = bCurve.getTangentAt(attachT).normalize();
+        const sOrigin = bSpine.getPointAt(attachT);
+        const bTan = bSpine.getTangentAt(attachT);
         const localBAz = Math.atan2(bTan.x, bTan.z);
+        const parentLocalR = sampleTaperedRadius(boughR, boughREnd, attachT);
+        const secFlexStart = sampleLinearFlex(bFlexStart, bFlexEnd, attachT);
+        const secFlexEnd = secFlexStart + 0.18;
 
         for (const side of [-1, 1]) {
           const sAz = localBAz + side * rng.range(0.68, 0.96);
@@ -2132,45 +2459,60 @@ function generateConiferTreeSkeleton(
           );
           const sPts = buildFirBoughPoints(sOrigin, sEnd, sLen * 0.06, sLen * 0.06, sLen * 0.05, rng);
 
-          const secR = Math.max(0.008, boughR * (0.46 - attachT * 0.16));
+          const secR = Math.min(
+            parentLocalR * 0.92,
+            Math.max(0.008, boughR * (0.46 - attachT * 0.16)),
+          );
+          const secREnd = Math.min(secR * 0.7, 0.0042);
+          const secId = branches.length;
+
           branches.push({
+            id: secId,
+            parentId: boughId,
             points: sPts,
             rStart: secR,
-            rEnd: 0.0042,
+            rEnd: secREnd,
             order: 2,
-            windPhase: windPhase + w * 0.45 + b * 0.55 + sp * 0.28 + side * 0.15,
+            flexStart: secFlexStart,
+            flexEnd: secFlexEnd,
+            windPhase,
             shadeFactor: 0.88 + hFrac * 0.1,
           });
 
-          const sCurve = new THREE.CatmullRomCurve3(sPts);
+          const sSpine = new BranchSpine(sPts, 2);
 
           // 4. Planar Pectinate Fir Frond Shoots along each secondary branchlet
           const shootsPerSec = hFrac < 0.36 ? 2 : 1;
           for (let sh = 0; sh < shootsPerSec; sh++) {
             const shT = shootsPerSec === 1 ? 0.62 : sh === 0 ? 0.4 : 0.88;
-            const shOrigin = sCurve.getPointAt(shT);
-            const sTan = sCurve.getTangentAt(shT).normalize();
+            const shOrigin = sSpine.getPointAt(shT);
+            const sTan = sSpine.getTangentAt(shT);
             const sLocalAz = Math.atan2(sTan.x, sTan.z);
             const shAz =
               sh === shootsPerSec - 1
                 ? sLocalAz + rng.range(-0.18, 0.18)
                 : sLocalAz + side * rng.range(0.45, 0.72);
-            const shLen = rng.range(0.5, 0.74) * (0.74 + conicalFactor * 0.36);
+            const shLen = rng.range(0.62, 0.9) * (0.76 + conicalFactor * 0.36);
             const shEnd = new THREE.Vector3(
               shOrigin.x + Math.sin(shAz) * shLen,
               shOrigin.y + shLen * rng.range(-0.04, 0.12),
               shOrigin.z + Math.cos(shAz) * shLen,
             );
             const shPts = buildFirBoughPoints(shOrigin, shEnd, shLen * 0.04, shLen * 0.06, shLen * 0.04, rng);
+            const shFlexStart = sampleLinearFlex(secFlexStart, secFlexEnd, shT);
+            const shFlexEnd = shFlexStart + 0.16;
 
             shoots.push({
+              parentBranchId: secId,
               points: shPts,
-              rStart: 0.005,
+              rStart: Math.min(0.005, sampleTaperedRadius(secR, secREnd, shT) * 0.95),
               rEnd: 0.0022,
               leafScale: needleScaleBase * rng.range(0.86, 1.1),
               foliageType: 'conifer',
+              flexStart: shFlexStart,
+              flexEnd: shFlexEnd,
               windFlex: rng.range(0.55, 0.92),
-              windPhase: windPhase + w * 0.5 + b * 0.6 + sp * 0.3 + sh * 0.25,
+              windPhase,
               seed: Math.floor(rng.next() * 0xffffffff) >>> 0,
               exposure: Math.min(1, Math.max(0, hFrac * 0.5 + attachT * 0.4 + rng.range(-0.08, 0.12))),
               priority: rng.next(),
@@ -2180,8 +2522,8 @@ function generateConiferTreeSkeleton(
       }
 
       // Terminal feathery fir shoot extending from the tip of every primary bough
-      const bTip = bCurve.getPointAt(0.95);
-      const bTipTan = bCurve.getTangentAt(0.95).normalize();
+      const bTip = bSpine.getPointAt(0.95);
+      const bTipTan = bSpine.getTangentAt(0.95);
       const bTipYaw = Math.atan2(bTipTan.x, bTipTan.z);
       const termLen = rng.range(0.42, 0.64) * (0.68 + conicalFactor * 0.38);
       const termEnd = new THREE.Vector3(
@@ -2189,14 +2531,18 @@ function generateConiferTreeSkeleton(
         bTip.y + termLen * (0.06 + hFrac * 0.1),
         bTip.z + Math.cos(bTipYaw) * termLen,
       );
+      const termFlexStart = sampleLinearFlex(bFlexStart, bFlexEnd, 0.95);
       shoots.push({
+        parentBranchId: boughId,
         points: buildFirBoughPoints(bTip, termEnd, termLen * 0.03, termLen * 0.08, termLen * 0.03, rng),
-        rStart: 0.0055,
+        rStart: Math.min(0.0055, sampleTaperedRadius(boughR, boughREnd, 0.95) * 0.92),
         rEnd: 0.0024,
         leafScale: needleScaleBase * rng.range(0.9, 1.12),
         foliageType: 'conifer',
+        flexStart: termFlexStart,
+        flexEnd: termFlexStart + 0.16,
         windFlex: rng.range(0.65, 1.0),
-        windPhase: windPhase + w * 0.55 + b * 0.62 + 1.1,
+        windPhase,
         seed: Math.floor(rng.next() * 0xffffffff) >>> 0,
         exposure: Math.min(1, 0.55 + hFrac * 0.45),
         priority: rng.next() * 0.85,
@@ -2205,7 +2551,8 @@ function generateConiferTreeSkeleton(
   }
 
   // 5. Apical Spire Crown: 4 ascending pectinate fir shoots crowning the very top of the trunk
-  const apexBase = trunkCurve.getPointAt(0.95);
+  const apexAttach = sampleTrunk(0.95);
+  const apexBase = apexAttach.pos;
   for (let a = 0; a < 4; a++) {
     const aAz = inwardAngle + (a / 4) * Math.PI * 2 + rng.range(-0.2, 0.2);
     const aLen = rng.range(0.38, 0.54);
@@ -2215,22 +2562,23 @@ function generateConiferTreeSkeleton(
       apexBase.z + Math.cos(aAz) * aLen * 0.72,
     );
     shoots.push({
+      parentBranchId: apexAttach.branchId,
       points: [apexBase.clone(), apexBase.clone().lerp(aEnd, 0.5), aEnd],
-      rStart: 0.0048,
+      rStart: Math.min(0.0048, apexAttach.radius * 0.85),
       rEnd: 0.0022,
       leafScale: needleScaleBase * 0.86,
       foliageType: 'conifer',
+      flexStart: apexAttach.flex,
+      flexEnd: apexAttach.flex + 0.16,
       windFlex: 0.75,
-      windPhase: windPhase + 2.4 + a * 0.35,
+      windPhase,
       seed: Math.floor(rng.next() * 0xffffffff) >>> 0,
       exposure: 1.0,
       priority: rng.next() * 0.5,
     });
   }
 
-  // Sort branches strictly by order (0 trunk -> 1 whorls -> 2 secondary) so woodScaleFactor
-  // trimming NEVER deletes the upper trunk or primary whorls.
-  branches.sort((a, b) => a.order - b.order);
+  // Keep branches in ID order (branches[id].id === id); sort shoots by priority for smooth density calibration
   shoots.sort((a, b) => a.priority - b.priority);
 
   // Authentic Taiwan Fir (Abies kawakamii) cool deep alpine emerald + glaucous silvery-green palette
@@ -2258,8 +2606,8 @@ function generateConiferTreeSkeleton(
     rng.range(-0.04, 0.04),
   );
 
-  // Cap upright cones to a tasteful sparse scatter (4–7 cones max) so they never alter cover
-  const cappedCones = uprightCones.slice(0, rng.int(4, 7));
+  // Cap upright cones to a tasteful sparse scatter (5–8 cones max) so they never alter cover
+  const cappedCones = uprightCones.slice(0, rng.int(5, 8));
 
   return {
     index: treeIndex,
@@ -2326,12 +2674,10 @@ function buildGnarledOakBranchPoints(
 }
 
 /**
- * Constructs a monumental, gnarled, wide-spreading ancient Oak (Quercus) tree skeleton:
- * - Heavy, deeply fluted buttressed trunk with craggy bark relief
- * - Low-forking, wide-spreading serpentine primary boughs snaking horizontally across the sky
- * - Crooked dichotomous secondary & tertiary limbs forming a bold dark twisted vascular web
- * - Dense backlit sunlit oak leaf rosette clouds concentrated on outer/mid twigs, leaving
- *   dramatic interior branch structure & luminous sky channels cleanly legible from below
+ * Constructs a richly detailed, gnarled, wide-spreading Quercus robur (European / Pedunculate Oak):
+ * Inspired by ProcThreeTree's Quercus robur growth recipe (short stout fluted bole, broad planar
+ * spread ratio, bold crooked elbow dichotomy, gravity-dipped then phototropically upturned primary
+ * boughs, fine dark twisting tertiary filigree, and sunlit cumulus-like lobed oak leaf domes).
  */
 function generateOakTreeSkeleton(
   treeIndex: number,
@@ -2345,22 +2691,22 @@ function generateOakTreeSkeleton(
 ): TreeSkeletonBlueprint {
   const crownHeightM =
     stratum === 0
-      ? rng.range(5.2, 7.2)
+      ? rng.range(10.8, 13.4)
       : stratum === 1
-        ? rng.range(8.2, 11.4)
-        : rng.range(11.4, 14.6);
+        ? rng.range(14.5, 18.2)
+        : rng.range(18.6, 22.4);
 
-  // Monumental ancient oak bole: noticeably heavier & more muscular than regular broadleaves
+  // Classic Quercus robur monumental stout bole with deep sculptural fluting
   const trunkBaseR =
     stratum === 0
-      ? rng.range(0.15, 0.21)
+      ? rng.range(0.17, 0.23)
       : stratum === 1
-        ? rng.range(0.25, 0.36)
-        : rng.range(0.35, 0.46);
+        ? rng.range(0.28, 0.4)
+        : rng.range(0.38, 0.5);
 
   const tx = Math.sin(azimuth) * trunkDistance;
   const tz = Math.cos(azimuth) * trunkDistance;
-  const inwardAngle = azimuth + Math.PI + rng.range(-0.32, 0.32);
+  const inwardAngle = azimuth + Math.PI + rng.range(-0.3, 0.3);
   const inX = Math.sin(inwardAngle);
   const inZ = Math.cos(inwardAngle);
 
@@ -2368,9 +2714,9 @@ function generateOakTreeSkeleton(
   const branches: BranchSegmentSpec[] = [];
   const shoots: FoliageShootSpec[] = [];
 
-  // 1. Order 0: Heavy, deeply fluted ancient oak trunk rising to a low broad crown fork
-  const forkHeight = crownHeightM * rng.range(0.35, 0.46);
-  const trunkLean = rng.range(0.22, 0.65);
+  // 1. Order 0: Tall, muscular, deeply furrowed forest Quercus robur trunk rising to clear crown base
+  const forkHeight = crownHeightM * rng.range(0.45, 0.54);
+  const trunkLean = rng.range(0.24, 0.68);
   const trunkBase = new THREE.Vector3(tx, 0, tz);
   const trunkTop = new THREE.Vector3(
     tx + inX * trunkLean,
@@ -2381,45 +2727,61 @@ function generateOakTreeSkeleton(
     trunkBase,
     trunkTop,
     0.0,
-    0.14,
-    0.1,
+    0.16,
+    0.12,
     rng,
-    4,
+    5,
   );
+  const trunkREnd = trunkBaseR * 0.7;
+  const trunkFlexStart = 0.0;
+  const trunkFlexEnd = 0.055;
+  const trunkId = branches.length;
   branches.push({
+    id: trunkId,
+    parentId: null,
     points: trunkPts,
     rStart: trunkBaseR,
-    rEnd: trunkBaseR * 0.68,
+    rEnd: trunkREnd,
     order: 0,
+    flexStart: trunkFlexStart,
+    flexEnd: trunkFlexEnd,
     windPhase,
-    shadeFactor: 0.86,
-    fluteDepth: 0.11,
-    ridgeFreq: 6,
+    shadeFactor: 0.84,
+    fluteDepth: 0.135,
+    ridgeFreq: 7,
   });
+  const trunkSpine = new BranchSpine(trunkPts, 0, 0.135);
 
-  // 2. Order 1: Wide-spreading, horizontally snaking serpentine primary boughs
-  const primaryCount = difficulty === 1 ? rng.int(5, 6) : rng.int(5, 7);
-  const boughReachBase = crownHeightM * rng.range(0.56, 0.78);
-  const leafScaleBase = rng.range(0.19, 0.24) * (0.7 + (crownHeightM / 10.5) * 0.4);
+  // 2. Order 1: Clean architectural Quercus robur primary boughs with lush foliage clouds
+  const primaryCount = difficulty === 1 ? 4 : rng.int(4, 5);
+  const boughReachBase = crownHeightM * rng.range(0.62, 0.84);
+  const leafScaleBase = rng.range(0.21, 0.27) * (0.72 + (crownHeightM / 12.5) * 0.38);
 
   for (let b = 0; b < primaryCount; b++) {
     const fanFrac = primaryCount > 1 ? b / (primaryCount - 1) - 0.5 : 0;
-    // Wide sweeping crown spread across the overhead sky dome
-    const bAz = inwardAngle + fanFrac * 2.55 + rng.range(-0.22, 0.22);
+    const bAz = inwardAngle + fanFrac * 2.68 + rng.range(-0.2, 0.2);
     const isLowSweeper = b === 0 || b === primaryCount - 1;
-    const bReach = boughReachBase * (isLowSweeper ? rng.range(0.95, 1.24) : rng.range(0.76, 1.15));
-    // Low sweeping lateral limbs depart nearly horizontal; upper crown limbs rise gradually
+    const isCentralCrown = Math.abs(fanFrac) < 0.22;
+    const bReach =
+      boughReachBase *
+      (isLowSweeper
+        ? rng.range(0.98, 1.26)
+        : isCentralCrown
+          ? rng.range(0.84, 1.14)
+          : rng.range(0.8, 1.16));
     const bRise = isLowSweeper
-      ? (crownHeightM - forkHeight) * rng.range(0.22, 0.48)
-      : (crownHeightM - forkHeight) * rng.range(0.54, 1.02);
+      ? (crownHeightM - forkHeight) * rng.range(0.24, 0.46)
+      : isCentralCrown
+        ? (crownHeightM - forkHeight) * rng.range(0.72, 1.06)
+        : (crownHeightM - forkHeight) * rng.range(0.48, 0.88);
 
-    const pStart = trunkTop.clone().add(
-      new THREE.Vector3(
-        rng.range(-0.08, 0.08),
-        isLowSweeper ? rng.range(-0.65, -0.15) : rng.range(-0.2, 0.15),
-        rng.range(-0.08, 0.08),
-      ),
-    );
+    // Strictly grounded on the rendered fluted trunk spine so primary boughs NEVER detach
+    const trunkAttachT = isLowSweeper
+      ? rng.range(0.72, 0.86)
+      : isCentralCrown
+        ? rng.range(0.94, 0.98)
+        : rng.range(0.84, 0.95);
+    const pStart = trunkSpine.getPointAt(trunkAttachT);
     const pEnd = new THREE.Vector3(
       pStart.x + Math.sin(bAz) * bReach,
       pStart.y + bRise,
@@ -2429,39 +2791,60 @@ function generateOakTreeSkeleton(
     const bPts = buildGnarledOakBranchPoints(
       pStart,
       pEnd,
-      isLowSweeper ? -bReach * rng.range(0.04, 0.14) : bRise * rng.range(0.1, 0.26),
-      bReach * rng.range(0.14, 0.24),
-      bReach * 0.12,
+      isLowSweeper ? -bReach * rng.range(0.06, 0.16) : bRise * rng.range(0.08, 0.22),
+      bReach * rng.range(0.16, 0.27),
+      bReach * 0.14,
       rng,
-      6,
+      7,
     );
+    // Subtle phototropic upturn on the outer quarter of sweeping horizontal oak boughs
+    if (isLowSweeper && bPts.length >= 6) {
+      bPts[bPts.length - 2].y += bReach * 0.055;
+      bPts[bPts.length - 1].y += bReach * 0.11;
+    }
 
-    const boughR = trunkBaseR * (isLowSweeper ? rng.range(0.38, 0.5) : rng.range(0.34, 0.46));
+    const trunkLocalR = sampleTaperedRadius(trunkBaseR, trunkREnd, trunkAttachT);
+    const boughR = Math.min(
+      trunkLocalR * 0.86,
+      trunkBaseR * (isLowSweeper ? rng.range(0.4, 0.52) : rng.range(0.35, 0.48)),
+    );
+    const boughREnd = boughR * 0.3;
+    const bFlexStart = sampleLinearFlex(trunkFlexStart, trunkFlexEnd, trunkAttachT);
+    const bFlexEnd = bFlexStart + 0.19;
+    const boughId = branches.length;
+
     branches.push({
+      id: boughId,
+      parentId: trunkId,
       points: bPts,
       rStart: boughR,
-      rEnd: boughR * 0.32,
+      rEnd: boughREnd,
       order: 1,
-      windPhase: windPhase + b * 0.65,
-      shadeFactor: 0.9,
-      fluteDepth: 0.085,
-      ridgeFreq: 5,
+      flexStart: bFlexStart,
+      flexEnd: bFlexEnd,
+      windPhase,
+      shadeFactor: 0.89,
+      fluteDepth: 0.095,
+      ridgeFreq: 6,
     });
 
-    const bCurve = new THREE.CatmullRomCurve3(bPts);
+    const bSpine = new BranchSpine(bPts, 1, 0.095);
 
-    // 3. Order 2: Crooked wide-angle dichotomous secondary limbs (42°–76° gnarled elbows)
-    const secCount = difficulty === 1 ? rng.int(3, 4) : rng.int(4, 5);
+    // 3. Order 2: Clean wide-angle dichotomous secondary limbs (fewer cluttered sticks)
+    const secCount = difficulty === 1 ? 2 : rng.int(2, 3);
     for (let s = 0; s < secCount; s++) {
-      const attachT = 0.24 + (s / Math.max(1, secCount - 1)) * 0.72;
-      const sOrigin = bCurve.getPointAt(Math.min(0.98, attachT));
-      const bTan = bCurve.getTangentAt(Math.min(0.98, attachT));
+      const attachT = Math.min(0.95, 0.22 + (s / Math.max(1, secCount - 1)) * 0.73);
+      const sOrigin = bSpine.getPointAt(attachT);
+      const bTan = bSpine.getTangentAt(attachT);
       const localBAz = Math.atan2(bTan.x, bTan.z);
 
       const sideSign = s % 2 === 0 ? 1 : -1;
-      const sAz = localBAz + sideSign * rng.range(0.68, 1.26);
-      const sLen = bReach * rng.range(0.36, 0.56) * (1.12 - attachT * 0.34);
-      const sRise = sLen * rng.range(0.06, 0.38);
+      const isApicalFork = s === secCount - 1;
+      const sAz =
+        localBAz +
+        (isApicalFork ? sideSign * rng.range(0.34, 0.68) : sideSign * rng.range(0.76, 1.38));
+      const sLen = bReach * rng.range(0.36, 0.58) * (1.14 - attachT * 0.34);
+      const sRise = sLen * rng.range(0.04, 0.36);
 
       const sEnd = new THREE.Vector3(
         sOrigin.x + Math.sin(sAz) * sLen,
@@ -2471,90 +2854,134 @@ function generateOakTreeSkeleton(
       const sPts = buildGnarledOakBranchPoints(
         sOrigin,
         sEnd,
-        sLen * rng.range(-0.04, 0.16),
-        sLen * rng.range(0.15, 0.24),
-        sLen * 0.14,
+        sLen * rng.range(-0.05, 0.15),
+        sLen * rng.range(0.17, 0.27),
+        sLen * 0.16,
         rng,
-        4,
+        5,
       );
 
-      const secR = Math.max(0.022, boughR * (0.5 - attachT * 0.18));
+      const boughLocalR = sampleTaperedRadius(boughR, boughREnd, attachT);
+      const secR = Math.min(
+        boughLocalR * 0.88,
+        Math.max(0.024, boughR * (0.52 - attachT * 0.18)),
+      );
+      const secREnd = Math.max(0.0085, secR * 0.33);
+      const secFlexStart = sampleLinearFlex(bFlexStart, bFlexEnd, attachT);
+      const secFlexEnd = secFlexStart + 0.19;
+      const secId = branches.length;
+
       branches.push({
+        id: secId,
+        parentId: boughId,
         points: sPts,
         rStart: secR,
-        rEnd: Math.max(0.009, secR * 0.35),
+        rEnd: secREnd,
         order: 2,
-        windPhase: windPhase + b * 0.65 + s * 0.4,
-        shadeFactor: 0.94,
-        fluteDepth: 0.055,
+        flexStart: secFlexStart,
+        flexEnd: secFlexEnd,
+        windPhase,
+        shadeFactor: 0.93,
+        fluteDepth: 0.06,
         ridgeFreq: 4,
       });
 
-      const sCurve = new THREE.CatmullRomCurve3(sPts);
+      const sSpine = new BranchSpine(sPts, 2, 0.06);
 
-      // 4. Order 3: Twisting Tertiary Branches fanning out from outer 68% of secondary limbs
-      const tertCount = difficulty >= 3 ? rng.int(2, 3) : 2;
+      // 4. Order 3: Clean tertiary branches supporting lush oak leaf clusters
+      const tertCount = 2;
       for (let tw = 0; tw < tertCount; tw++) {
-        const twT = 0.34 + (tw / Math.max(1, tertCount - 1)) * 0.64;
-        const twOrigin = sCurve.getPointAt(Math.min(0.99, twT));
-        const sTan = sCurve.getTangentAt(Math.min(0.99, twT));
+        const twT = Math.min(0.96, 0.3 + (tw / Math.max(1, tertCount - 1)) * 0.66);
+        const twOrigin = sSpine.getPointAt(twT);
+        const sTan = sSpine.getTangentAt(twT);
         const localSAz = Math.atan2(sTan.x, sTan.z);
 
         const twSide = tw % 2 === 0 ? 1 : -1;
-        const twAz = localSAz + twSide * rng.range(0.54, 1.12);
+        const twAz = localSAz + twSide * rng.range(0.56, 1.18);
         const twLen = sLen * rng.range(0.38, 0.62);
         const twEnd = new THREE.Vector3(
           twOrigin.x + Math.sin(twAz) * twLen,
-          twOrigin.y + twLen * rng.range(0.02, 0.26),
+          twOrigin.y + twLen * rng.range(0.02, 0.28),
           twOrigin.z + Math.cos(twAz) * twLen,
         );
         const twPts = buildGnarledOakBranchPoints(
           twOrigin,
           twEnd,
-          twLen * 0.07,
-          twLen * 0.16,
-          twLen * 0.12,
+          twLen * 0.08,
+          twLen * 0.19,
+          twLen * 0.14,
           rng,
-          3,
+          4,
         );
 
+        const secLocalR = sampleTaperedRadius(secR, secREnd, twT);
+        const twRStart = Math.min(secLocalR * 0.9, Math.max(0.0095, secR * 0.44));
+        const twREnd = Math.min(twRStart * 0.68, 0.0056);
+        const twFlexStart = sampleLinearFlex(secFlexStart, secFlexEnd, twT);
+        const twFlexEnd = twFlexStart + 0.19;
+        const twId = branches.length;
+
         branches.push({
+          id: twId,
+          parentId: secId,
           points: twPts,
-          rStart: Math.max(0.01, secR * 0.44),
-          rEnd: 0.0062,
+          rStart: twRStart,
+          rEnd: twREnd,
           order: 3,
-          windPhase: windPhase + b + s * 0.45 + tw * 0.32,
-          shadeFactor: 0.98,
+          flexStart: twFlexStart,
+          flexEnd: twFlexEnd,
+          windPhase,
+          shadeFactor: 0.97,
         });
 
-        const twCurve = new THREE.CatmullRomCurve3(twPts);
+        const twSpine = new BranchSpine(twPts, 3);
 
-        // 5. Order 4: Knobby Terminal Oak Rosette Shoots clustered near branch tips
+        // 5. Order 4: Lush oak rosette shoots (2 per tertiary branch, densely leafed)
         const shootCount = 2;
+        const shTs = [0.52, 0.95];
         for (let sh = 0; sh < shootCount; sh++) {
-          const shT = sh === 0 ? 0.56 : 0.96;
-          const shOrigin = twCurve.getPointAt(shT);
+          const shT = shTs[sh];
+          const shOrigin = twSpine.getPointAt(shT);
+          const twTan = twSpine.getTangentAt(shT);
+          const localTwAz = Math.atan2(twTan.x, twTan.z);
+          const isTerminal = sh === shootCount - 1;
+          const shSide = sh % 2 === 0 ? (twSide > 0 ? -1 : 1) : twSide;
           const shAz =
-            twAz +
-            (sh === 1 ? rng.range(-0.34, 0.34) : (twSide > 0 ? -1 : 1) * rng.range(0.52, 0.95));
-          const shLen = rng.range(0.36, 0.58);
+            localTwAz +
+            (isTerminal ? rng.range(-0.34, 0.34) : shSide * rng.range(0.55, 1.05));
+          const shLen = rng.range(0.32, 0.54);
           const shEnd = new THREE.Vector3(
             shOrigin.x + Math.sin(shAz) * shLen,
-            shOrigin.y + shLen * rng.range(-0.04, 0.22),
+            shOrigin.y + shLen * rng.range(-0.02, 0.24),
             shOrigin.z + Math.cos(shAz) * shLen,
           );
-          const shPts = buildOrganicBranchPoints(shOrigin, shEnd, shLen * 0.06, shLen * 0.12, rng, 3);
+          const shPts = buildOrganicBranchPoints(
+            shOrigin,
+            shEnd,
+            shLen * 0.06,
+            shLen * 0.14,
+            rng,
+            3,
+          );
 
-          const exposure = Math.min(1, Math.max(0, attachT * 0.5 + twT * 0.4 + rng.range(-0.08, 0.16)));
+          const exposure = Math.min(
+            1,
+            Math.max(0, attachT * 0.45 + twT * 0.38 + (isTerminal ? 0.14 : 0) + rng.range(-0.08, 0.14)),
+          );
+          const shFlexStart = sampleLinearFlex(twFlexStart, twFlexEnd, shT);
+          const shFlexEnd = shFlexStart + 0.15;
 
           shoots.push({
+            parentBranchId: twId,
             points: shPts,
-            rStart: 0.0064,
-            rEnd: 0.0034,
-            leafScale: leafScaleBase * rng.range(0.86, 1.18),
+            rStart: Math.min(0.0058, sampleTaperedRadius(twRStart, twREnd, shT) * 0.94),
+            rEnd: 0.003,
+            leafScale: leafScaleBase * rng.range(0.84, 1.18),
             foliageType: 'oak',
-            windFlex: rng.range(0.62, 1.02),
-            windPhase: windPhase + b * 0.7 + s * 0.42 + tw * 0.3 + sh * 0.25,
+            flexStart: shFlexStart,
+            flexEnd: shFlexEnd,
+            windFlex: rng.range(0.58, 0.98),
+            windPhase,
             seed: Math.floor(rng.next() * 0xffffffff) >>> 0,
             exposure,
             priority: rng.next(),
@@ -2564,18 +2991,17 @@ function generateOakTreeSkeleton(
     }
   }
 
-  // Sort strictly by branch order so woodScaleFactor preserves the trunk & serpentine primary boughs
-  branches.sort((a, b) => a.order - b.order);
+  // Keep branches in ID order (branches[id].id === id); sort shoots by priority
   shoots.sort((a, b) => a.priority - b.priority);
 
-  // Rare paired acorn Easter egg (6–10 sparse fruiting shoots across the oak crown)
+  // Pedunculate Oak long-stalked paired acorn Easter egg (7–11 sparse fruiting shoots across the crown)
   if (hasRareFruit && shoots.length > 0) {
-    const fruitTone: 'brown' | 'orange' = rng.chance(0.62) ? 'brown' : 'orange';
-    const maxFruits = rng.int(6, 10);
+    const fruitTone: 'brown' | 'orange' = rng.chance(0.58) ? 'brown' : 'orange';
+    const maxFruits = rng.int(7, 11);
     let assigned = 0;
-    const step = Math.max(2, Math.floor(shoots.length / (maxFruits * 1.4)));
+    const step = Math.max(2, Math.floor(shoots.length / (maxFruits * 1.35)));
     for (let i = 1; i < shoots.length && assigned < maxFruits; i += step) {
-      if (shoots[i].exposure >= 0.32) {
+      if (shoots[i].exposure >= 0.3) {
         shoots[i].hasFruit = true;
         shoots[i].fruitTone = fruitTone;
         assigned++;
@@ -2583,28 +3009,27 @@ function generateOakTreeSkeleton(
     }
   }
 
-  // Authentic Oak palette matching user reference photos:
-  // Deep glossy olive-emerald inner oak leaves warming to luminous sunlit chartreuse-green lobe rims,
+  // Authentic Quercus robur sunlit forest palette:
+  // Deep glossy forest olive-emerald inner canopy warming to luminous sunlit chartreuse-green outer rims
   // paired with weathered ash-gray-brown deeply furrowed ancient oak bark.
-  const hueShift = rng.range(-0.018, 0.018);
-  const stratumLight = stratum === 0 ? -0.04 : stratum === 1 ? 0.0 : 0.04;
-  const baseLeafColor = new THREE.Color('#2C601F').offsetHSL(
+  const hueShift = rng.range(-0.016, 0.016);
+  const stratumLight = stratum === 0 ? -0.045 : stratum === 1 ? 0.0 : 0.04;
+  const baseLeafColor = new THREE.Color('#275A1E').offsetHSL(
     hueShift,
-    rng.range(-0.04, 0.05),
+    rng.range(-0.03, 0.05),
     stratumLight + rng.range(-0.02, 0.02),
   );
-  const tipLeafColor = new THREE.Color('#84B632').offsetHSL(
+  const tipLeafColor = new THREE.Color('#88BA34').offsetHSL(
     hueShift,
     rng.range(-0.04, 0.06),
     stratumLight + rng.range(-0.02, 0.03),
   );
-  // Slightly lighter tint multiplier so oakBarkAlbedoMap's deep charcoal fissures & pale mossy ridges pop crisply
-  const barkColor = new THREE.Color('#807568').offsetHSL(
+  const barkColor = new THREE.Color('#7C7266').offsetHSL(
     rng.range(-0.012, 0.012),
     rng.range(-0.03, 0.03),
     rng.range(-0.05, 0.05),
   );
-  const twigColor = new THREE.Color('#746958').offsetHSL(
+  const twigColor = new THREE.Color('#726758').offsetHSL(
     rng.range(-0.015, 0.015),
     rng.range(-0.04, 0.04),
     rng.range(-0.04, 0.04),
@@ -2667,10 +3092,10 @@ function generateTreeSkeleton(
   }
   const crownHeightM =
     stratum === 0
-      ? rng.range(4.8, 6.8)
+      ? rng.range(10.2, 12.8)
       : stratum === 1
-        ? rng.range(7.8, 11.2)
-        : rng.range(11.6, 15.0);
+        ? rng.range(14.2, 17.8)
+        : rng.range(18.4, 22.2);
 
   const trunkBaseR =
     stratum === 0
@@ -2689,8 +3114,8 @@ function generateTreeSkeleton(
   const branches: BranchSegmentSpec[] = [];
   const shoots: FoliageShootSpec[] = [];
 
-  // 1. Order 0: Gnarled Main Trunk rising to the crown fork
-  const forkHeight = crownHeightM * rng.range(0.42, 0.56);
+  // 1. Order 0: Tall Forest Main Trunk rising to self-pruned clear crown base (枝下高)
+  const forkHeight = crownHeightM * rng.range(0.48, 0.58);
   const trunkLean = rng.range(0.28, 0.85);
   const trunkBase = new THREE.Vector3(tx, 0, tz);
   const trunkTop = new THREE.Vector3(
@@ -2706,26 +3131,35 @@ function generateTreeSkeleton(
     rng,
     4,
   );
+  const trunkREnd = trunkBaseR * 0.6;
+  const trunkFlexStart = 0.0;
+  const trunkFlexEnd = 0.06;
+  const trunkId = branches.length;
   branches.push({
+    id: trunkId,
+    parentId: null,
     points: trunkPoints,
     rStart: trunkBaseR,
-    rEnd: trunkBaseR * 0.6,
+    rEnd: trunkREnd,
     order: 0,
+    flexStart: trunkFlexStart,
+    flexEnd: trunkFlexEnd,
     windPhase,
     shadeFactor: 0.78,
   });
+  const trunkSpine = new BranchSpine(trunkPoints, 0);
 
-  // 2. Order 1: Primary Boughs arching outward & inward across the sky frustum
-  const primaryCount = difficulty === 1 ? rng.int(4, 5) : rng.int(4, 6);
-  const boughReachBase = crownHeightM * rng.range(0.46, 0.68);
-  // Subtle height-aware leaf scale so upper emergent crowns still read with crisp fine lacework
+  // 2. Order 1: Clean Primary Boughs arching outward & inward across the sky frustum
+  const primaryCount = difficulty === 1 ? 3 : rng.int(3, 4);
+  const boughReachBase = crownHeightM * rng.range(0.48, 0.7);
+  // Lush height-aware leaf scale so fuller foliage dominates cleanly over fewer woody branches
   const leafScaleBase =
     (foliageType === 'pinnate'
-      ? rng.range(0.19, 0.25)
+      ? rng.range(0.22, 0.28)
       : foliageType === 'palmate'
-        ? rng.range(0.21, 0.28)
-        : rng.range(0.17, 0.23)) *
-    (0.68 + (crownHeightM / 10.5) * 0.42);
+        ? rng.range(0.24, 0.32)
+        : rng.range(0.2, 0.27)) *
+    (0.68 + (crownHeightM / 12.5) * 0.42);
 
   for (let b = 0; b < primaryCount; b++) {
     const fanFrac = primaryCount > 1 ? b / (primaryCount - 1) - 0.5 : 0;
@@ -2733,9 +3167,10 @@ function generateTreeSkeleton(
     const bReach = boughReachBase * rng.range(0.78, 1.22);
     const bRise = (crownHeightM - forkHeight) * rng.range(0.62, 1.14);
 
-    const pStart = trunkTop.clone().add(
-      new THREE.Vector3(rng.range(-0.07, 0.07), rng.range(-0.45, 0.1), rng.range(-0.07, 0.07)),
-    );
+    // Sample directly on the rendered trunk spine so primary boughs NEVER detach from the trunk
+    const trunkAttachT =
+      b === Math.floor(primaryCount / 2) ? rng.range(0.94, 0.97) : rng.range(0.84, 0.96);
+    const pStart = trunkSpine.getPointAt(trunkAttachT);
     const pEnd = new THREE.Vector3(
       pStart.x + Math.sin(bAz) * bReach,
       pStart.y + bRise,
@@ -2750,24 +3185,34 @@ function generateTreeSkeleton(
       4,
     );
 
-    const boughR = trunkBaseR * rng.range(0.32, 0.44);
+    const trunkLocalR = sampleTaperedRadius(trunkBaseR, trunkREnd, trunkAttachT);
+    const boughR = Math.min(trunkLocalR * 0.86, trunkBaseR * rng.range(0.32, 0.44));
+    const boughREnd = boughR * 0.32;
+    const bFlexStart = sampleLinearFlex(trunkFlexStart, trunkFlexEnd, trunkAttachT);
+    const bFlexEnd = bFlexStart + 0.2;
+    const boughId = branches.length;
+
     branches.push({
+      id: boughId,
+      parentId: trunkId,
       points: bPts,
       rStart: boughR,
-      rEnd: boughR * 0.32,
+      rEnd: boughREnd,
       order: 1,
-      windPhase: windPhase + b * 0.62,
+      flexStart: bFlexStart,
+      flexEnd: bFlexEnd,
+      windPhase,
       shadeFactor: 0.84,
     });
 
-    const bCurve = new THREE.CatmullRomCurve3(bPts);
+    const bSpine = new BranchSpine(bPts, 1);
 
-    // 3. Order 2: Secondary Limbs forking at natural 32°-58° angles
-    const secCount = difficulty === 1 ? rng.int(3, 4) : rng.int(4, 5);
+    // 3. Order 2: Clean Secondary Limbs forking at natural 32°-58° angles
+    const secCount = difficulty === 1 ? 2 : rng.int(2, 3);
     for (let s = 0; s < secCount; s++) {
-      const attachT = 0.26 + (s / Math.max(1, secCount - 1)) * 0.72;
-      const sOrigin = bCurve.getPointAt(Math.min(0.98, attachT));
-      const bTan = bCurve.getTangentAt(Math.min(0.98, attachT));
+      const attachT = Math.min(0.95, 0.26 + (s / Math.max(1, secCount - 1)) * 0.69);
+      const sOrigin = bSpine.getPointAt(attachT);
+      const bTan = bSpine.getTangentAt(attachT);
       const localBAz = Math.atan2(bTan.x, bTan.z);
 
       const sideSign = s % 2 === 0 ? 1 : -1;
@@ -2789,24 +3234,37 @@ function generateTreeSkeleton(
         3,
       );
 
-      const secR = Math.max(0.018, boughR * (0.48 - attachT * 0.16));
+      const boughLocalR = sampleTaperedRadius(boughR, boughREnd, attachT);
+      const secR = Math.min(
+        boughLocalR * 0.9,
+        Math.max(0.018, boughR * (0.48 - attachT * 0.16)),
+      );
+      const secREnd = Math.max(0.008, secR * 0.34);
+      const secFlexStart = sampleLinearFlex(bFlexStart, bFlexEnd, attachT);
+      const secFlexEnd = secFlexStart + 0.2;
+      const secId = branches.length;
+
       branches.push({
+        id: secId,
+        parentId: boughId,
         points: sPts,
         rStart: secR,
-        rEnd: Math.max(0.008, secR * 0.34),
+        rEnd: secREnd,
         order: 2,
-        windPhase: windPhase + b * 0.62 + s * 0.38,
+        flexStart: secFlexStart,
+        flexEnd: secFlexEnd,
+        windPhase,
         shadeFactor: 0.9,
       });
 
-      const sCurve = new THREE.CatmullRomCurve3(sPts);
+      const sSpine = new BranchSpine(sPts, 2);
 
-      // 4. Order 3: Tertiary Fine Branches fanning into horizontal sky-catching sprays
-      const tertCount = difficulty >= 3 ? rng.int(3, 4) : rng.int(2, 4);
+      // 4. Order 3: Clean Tertiary Branches fanning into lush sky-catching leaf sprays
+      const tertCount = 2;
       for (let tw = 0; tw < tertCount; tw++) {
-        const twT = 0.28 + (tw / Math.max(1, tertCount - 1)) * 0.7;
-        const twOrigin = sCurve.getPointAt(Math.min(0.99, twT));
-        const sTan = sCurve.getTangentAt(Math.min(0.99, twT));
+        const twT = Math.min(0.95, 0.28 + (tw / Math.max(1, tertCount - 1)) * 0.67);
+        const twOrigin = sSpine.getPointAt(twT);
+        const sTan = sSpine.getTangentAt(twT);
         const localSAz = Math.atan2(sTan.x, sTan.z);
 
         const twSide = tw % 2 === 0 ? 1 : -1;
@@ -2826,22 +3284,33 @@ function generateTreeSkeleton(
           3,
         );
 
+        const secLocalR = sampleTaperedRadius(secR, secREnd, twT);
+        const twRStart = Math.min(secLocalR * 0.92, Math.max(0.009, secR * 0.42));
+        const twREnd = Math.min(twRStart * 0.72, 0.0055);
+        const twFlexStart = sampleLinearFlex(secFlexStart, secFlexEnd, twT);
+        const twFlexEnd = twFlexStart + 0.2;
+        const twId = branches.length;
+
         branches.push({
+          id: twId,
+          parentId: secId,
           points: twPts,
-          rStart: Math.max(0.009, secR * 0.42),
-          rEnd: 0.0055,
+          rStart: twRStart,
+          rEnd: twREnd,
           order: 3,
-          windPhase: windPhase + b + s * 0.45 + tw * 0.3,
+          flexStart: twFlexStart,
+          flexEnd: twFlexEnd,
+          windPhase,
           shadeFactor: 0.96,
         });
 
-        const twCurve = new THREE.CatmullRomCurve3(twPts);
+        const twSpine = new BranchSpine(twPts, 3);
 
-        // 5. Order 4: Forking Terminal Leafy Shoots physically anchoring every leaf
-        const shootCount = rng.int(2, 3);
+        // 5. Order 4: Terminal Leafy Shoots physically anchoring lush leaf sprays
+        const shootCount = 2;
         for (let sh = 0; sh < shootCount; sh++) {
-          const shT = 0.36 + (sh / Math.max(1, shootCount - 1)) * 0.62;
-          const shOrigin = twCurve.getPointAt(Math.min(0.99, shT));
+          const shT = Math.min(0.95, 0.36 + (sh / Math.max(1, shootCount - 1)) * 0.59);
+          const shOrigin = twSpine.getPointAt(shT);
           const shAz =
             twAz +
             (sh === shootCount - 1 ? rng.range(-0.28, 0.28) : (sh % 2 === 0 ? 1 : -1) * rng.range(0.42, 0.92));
@@ -2865,15 +3334,20 @@ function generateTreeSkeleton(
 
           // Outer crown shoots have higher sky exposure -> warmer sunlit green
           const exposure = Math.min(1, Math.max(0, attachT * 0.55 + twT * 0.35 + rng.range(-0.1, 0.15)));
+          const shFlexStart = sampleLinearFlex(twFlexStart, twFlexEnd, shT);
+          const shFlexEnd = shFlexStart + 0.16;
 
           shoots.push({
+            parentBranchId: twId,
             points: shPts,
-            rStart: 0.0055,
+            rStart: Math.min(0.0055, sampleTaperedRadius(twRStart, twREnd, shT) * 0.95),
             rEnd: 0.0026,
             leafScale: leafScaleBase * rng.range(0.84, 1.18),
             foliageType,
+            flexStart: shFlexStart,
+            flexEnd: shFlexEnd,
             windFlex: rng.range(0.7, 1.15),
-            windPhase: windPhase + b * 0.7 + s * 0.4 + tw * 0.3 + sh * 0.25,
+            windPhase,
             seed: Math.floor(rng.next() * 0xffffffff) >>> 0,
             exposure,
             priority: rng.next(),
@@ -2966,35 +3440,82 @@ function generateTreeSkeleton(
 /**
  * Compiles a TreeSkeletonBlueprint into merged wood & leaf BufferGeometries at a given
  * foliage shoot density fraction (0.05 .. 1.0).
+ * Enforces strict topological parent-chain closure so NO active branch, shoot, leaf, or cone
+ * can EVER be orphaned from the trunk at any density level.
  */
 function compileTreeGeometry(
   sk: TreeSkeletonBlueprint,
   foliageFraction: number,
   woodScaleFactor = 1.0,
 ): CanopyTreeEntry {
-  const woodParts: THREE.BufferGeometry[] = [];
-  const maxBranches = Math.max(
-    5,
-    Math.round(sk.branches.length * Math.min(1, Math.max(0.35, woodScaleFactor))),
+  const activeShootCount = Math.round(
+    sk.shoots.length * Math.min(1, Math.max(0.0, foliageFraction)),
   );
-  for (let i = 0; i < maxBranches; i++) {
-    woodParts.push(buildBranchTube(sk.branches[i], sk.barkColor));
+  const activeConeCount =
+    sk.uprightCones && sk.uprightCones.length > 0
+      ? Math.max(
+          1,
+          Math.round(sk.uprightCones.length * Math.min(1, Math.max(0.35, foliageFraction))),
+        )
+      : 0;
+
+  // Compute strict parent-chain closure: any active shoot, cone, or limb keeps all its ancestors down to the trunk
+  const activeBranchMask = new Uint8Array(sk.branches.length);
+  const markWithAncestors = (branchId: number | null) => {
+    let cur = branchId;
+    while (cur !== null && cur >= 0 && cur < sk.branches.length && !activeBranchMask[cur]) {
+      activeBranchMask[cur] = 1;
+      cur = sk.branches[cur].parentId;
+    }
+  };
+
+  // 1. Always keep complete trunk (order 0) & primary boughs (order 1)
+  const order2Ids: number[] = [];
+  for (let i = 0; i < sk.branches.length; i++) {
+    const br = sk.branches[i];
+    if (br.order <= 1) {
+      markWithAncestors(br.id);
+    } else if (br.order === 2) {
+      order2Ids.push(br.id);
+    }
+  }
+
+  // 2. Keep only minimal bare secondary limbs so high-density crowns stay leafy rather than twiggy
+  const bareOrder2Budget = Math.round(
+    order2Ids.length * Math.min(0.28, Math.max(0.15, woodScaleFactor * 0.3)),
+  );
+  for (let i = 0; i < bareOrder2Budget; i++) {
+    markWithAncestors(order2Ids[i]);
+  }
+
+  // 3. Guarantee EVERY active foliage shoot has its full parent branch chain down to the ground
+  for (let i = 0; i < activeShootCount; i++) {
+    markWithAncestors(sk.shoots[i].parentBranchId);
+  }
+
+  // 4. Guarantee EVERY active upright fir cone has its parent bough & trunk present
+  if (sk.uprightCones) {
+    for (let c = 0; c < activeConeCount; c++) {
+      markWithAncestors(sk.uprightCones[c].parentBranchId);
+    }
+  }
+
+  const woodParts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < sk.branches.length; i++) {
+    if (activeBranchMask[i]) {
+      woodParts.push(buildBranchTube(sk.branches[i], sk.barkColor));
+    }
   }
 
   // Optional rare upright Abies cones perched cleanly atop upper-whorl boughs
-  if (sk.uprightCones && sk.uprightCones.length > 0) {
-    const activeCones = Math.max(
-      1,
-      Math.round(sk.uprightCones.length * Math.min(1, Math.max(0.35, foliageFraction))),
-    );
-    for (let c = 0; c < activeCones; c++) {
+  if (sk.uprightCones && activeConeCount > 0) {
+    for (let c = 0; c < activeConeCount; c++) {
       woodParts.push(buildUprightFirConeGeometry(sk.uprightCones[c]));
     }
   }
 
   const leafParts: THREE.BufferGeometry[] = [];
-  const activeShoots = Math.round(sk.shoots.length * Math.min(1, Math.max(0.0, foliageFraction)));
-  for (let i = 0; i < activeShoots; i++) {
+  for (let i = 0; i < activeShootCount; i++) {
     buildFoliageShoot(
       sk.shoots[i],
       sk.baseLeafColor,
@@ -3020,7 +3541,7 @@ function compileTreeGeometry(
     leafGeometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(0), 3));
     leafGeometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(0), 2));
     leafGeometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(0), 3));
-    leafGeometry.setAttribute('aWindParam', new THREE.BufferAttribute(new Float32Array(0), 2));
+    leafGeometry.setAttribute('aWindParam', new THREE.BufferAttribute(new Float32Array(0), 3));
   }
 
   return {
@@ -3065,13 +3586,13 @@ export function generateCanopyScene(
   const jitteredTarget = computeCanopyJitteredTarget(sliderTargetCover, rng.fork(19));
 
   const maxTreePool =
-    difficulty === 1 ? 5 : difficulty === 2 ? 7 : difficulty === 3 ? 9 : 11;
+    difficulty === 1 ? 4 : difficulty === 2 ? 6 : difficulty === 3 ? 7 : 8;
 
   const strataByDifficulty: Record<DifficultyLevel, Array<0 | 1 | 2>> = {
-    1: [1, 1, 1, 1, 1],
-    2: [1, 1, 0, 1, 1, 0, 1],
-    3: [1, 0, 1, 2, 1, 0, 1, 2, 1],
-    4: [0, 1, 2, 0, 1, 2, 1, 0, 2, 1, 0],
+    1: [1, 1, 1, 1],
+    2: [1, 1, 0, 1, 1, 0],
+    3: [1, 0, 1, 2, 1, 0, 1],
+    4: [0, 1, 2, 0, 1, 2, 1, 0],
   };
 
   const foliageByDifficulty: Record<DifficultyLevel, CanopyFoliageType[]> = {
@@ -3081,13 +3602,23 @@ export function generateCanopyScene(
     4: ['broadleaf', 'oak', 'palmate', 'pinnate', 'conifer'],
   };
 
-  // ~28% of stands form pure subalpine Abies fir groves; the rest are broadleaf or conifer-broadleaf mixed stands
+  // Stand composition: ~30% pure native oak groves, ~25% pure Abies fir groves, ~45% mixed broadleaf-conifer stands.
   const standRng = rng.fork(73);
-  const isPureFirStand = standRng.chance(0.28);
+  const standRoll = standRng.next();
+  const isPureOakStand = standRoll < 0.3;
+  const isPureFirStand = !isPureOakStand && standRoll < 0.55;
 
-  // Low-probability rare botanical fruit/cone surprise (~28% of scenes, strictly 1 tree per fruiting scene)
+  // Botanical fruit/cone surprise (~55% of scenes; occasional 2nd fruiting tree in L2–L4 stands)
   const fruitRng = rng.fork(91);
-  const fruitingTreeIndex = fruitRng.chance(0.28) ? fruitRng.int(0, 1) : -1;
+  const fruitingTreeSet = new Set<number>();
+  if (fruitRng.chance(0.55)) {
+    const candidatePool = difficulty === 1 ? [0, 1] : [0, 1, 2];
+    const shuffled = fruitRng.shuffle(candidatePool);
+    fruitingTreeSet.add(shuffled[0]);
+    if (candidatePool.length >= 3 && fruitRng.chance(0.28)) {
+      fruitingTreeSet.add(shuffled[1]);
+    }
+  }
 
   const skeletons: TreeSkeletonBlueprint[] = [];
   const startAz = rng.range(0, Math.PI * 2);
@@ -3095,26 +3626,28 @@ export function generateCanopyScene(
   for (let i = 0; i < maxTreePool; i++) {
     const stratum = strataByDifficulty[difficulty][i % strataByDifficulty[difficulty].length];
     const fTypes = foliageByDifficulty[difficulty];
-    const foliageType: CanopyFoliageType = isPureFirStand
-      ? 'conifer'
-      : fTypes[rng.int(0, fTypes.length - 1)];
+    const foliageType: CanopyFoliageType = isPureOakStand
+      ? 'oak'
+      : isPureFirStand
+        ? 'conifer'
+        : fTypes[rng.int(0, fTypes.length - 1)];
     const colorArr = STRATUM_COLORS[stratum];
     const treeColorHex = colorArr[i % colorArr.length];
 
-    // Golden-angle spacing + organic asymmetry so neighboring crowns form natural sky channels
+    // Golden-angle spacing around the 10 x 10 m forest plot with clear floor space at center
     const az = startAz + i * 2.39996 + rng.range(-0.32, 0.32);
     const baseDist =
       foliageType === 'conifer'
         ? stratum === 0
-          ? rng.range(2.1, 3.6)
+          ? rng.range(3.4, 5.6)
           : stratum === 1
-            ? rng.range(2.6, 4.6)
-            : rng.range(3.3, 5.6)
+            ? rng.range(4.2, 6.8)
+            : rng.range(5.2, 8.2)
         : stratum === 0
-          ? rng.range(2.3, 4.1)
+          ? rng.range(3.6, 6.0)
           : stratum === 1
-            ? rng.range(2.9, 5.6)
-            : rng.range(3.9, 6.9);
+            ? rng.range(4.5, 7.6)
+            : rng.range(5.6, 9.0);
 
     skeletons.push(
       generateTreeSkeleton(
@@ -3125,7 +3658,7 @@ export function generateCanopyScene(
         difficulty,
         az,
         baseDist,
-        i === fruitingTreeIndex,
+        fruitingTreeSet.has(i),
         rng.fork(200 + i * 47),
       ),
     );
@@ -3156,7 +3689,7 @@ export function generateCanopyScene(
   const maxIterations = 5;
 
   for (let step = 0; step < maxIterations; step++) {
-    const probeCover = engine.measureQuickCanopyCover(trees, 256, 192);
+    const probeCover = engine.measureQuickCanopyCover(trees, 256, 256);
     const diff = jitteredTarget - probeCover;
 
     if (Math.abs(diff) <= 4.0) break;
@@ -3200,7 +3733,7 @@ export function generateCanopyScene(
     iterations++;
   }
 
-  const analysis = engine.analyzeCanopy(trees, 1024, 768);
+  const analysis = engine.analyzeCanopy(trees, 1024, 1024);
 
   return {
     seed,

@@ -101,9 +101,9 @@ export const AnswerAnalysisView: React.FC<AnswerAnalysisViewProps> = ({
                 <span className="font-semibold text-[#1C2420]">
                   {t.canopySideBySideLeftLabel}
                 </span>
-                <span className="font-mono-tabular">FOV {canopyData.fovDeg}° · 4:3</span>
+                <span className="font-mono-tabular">FOV {canopyData.fovDeg}° · 1:1</span>
               </div>
-              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#D4D0C5] bg-[#DDE8F2] shadow-xs">
+              <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-[#D4D0C5] bg-[#DDE8F2] shadow-xs">
                 <img
                   src={baseZenithUrl}
                   alt={t.canopySideBySideLeftLabel}
@@ -125,7 +125,7 @@ export const AnswerAnalysisView: React.FC<AnswerAnalysisViewProps> = ({
                   {analysis.canopyCover.toFixed(1)}%
                 </span>
               </div>
-              <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#D4D0C5] bg-[#F8F9FA] shadow-xs">
+              <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-[#D4D0C5] bg-[#F8F9FA] shadow-xs">
                 <img
                   src={analysis.binaryMaskUrl}
                   alt={t.canopySideBySideRightLabel}
@@ -155,12 +155,12 @@ export const AnswerAnalysisView: React.FC<AnswerAnalysisViewProps> = ({
       );
     }
 
-    // Single large 4:3 analytical view: Binary Sky-Gap Mask OR Emerald Occlusion Overlay
+    // Single large 1:1 square analytical view: Binary Sky-Gap Mask OR Emerald Occlusion Overlay
     return (
       <div className="flex h-full w-full flex-col items-center justify-center bg-[#E9ECE6] p-4 lg:p-6">
         <div
           className="flex flex-col gap-2.5"
-          style={{ width: 'min(100%, calc((100vh - 200px) * 1.3333))', maxWidth: 680 }}
+          style={{ width: 'min(100%, calc(100vh - 200px))', maxWidth: 560 }}
         >
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#1C2420]">
@@ -173,7 +173,7 @@ export const AnswerAnalysisView: React.FC<AnswerAnalysisViewProps> = ({
             </span>
           </div>
 
-          <div className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-[#D4D0C5] bg-[#F8F9FA] shadow-xs">
+          <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-[#D4D0C5] bg-[#F8F9FA] shadow-xs">
             {analysisView === 'binaryMask' ? (
               <>
                 <img

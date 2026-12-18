@@ -173,45 +173,73 @@ export interface CanopyMaterialSet {
   dispose: () => void;
 }
 
+export interface CanopyOrthoMaskUniforms {
+  /** 0.0 = off (all color), 1.0 = on (exterior beyond ±uOrthoHalfSize turns B&W) */
+  uOrthoMaskStrength: { value: number };
+  /** Half-width of the vertical orthographic square in meters (5.0 for 10x10 m plot) */
+  uOrthoHalfSize: { value: number };
+}
+
 function attachCanopyWindShader(
   material: THREE.Material,
   uniforms: WindUniforms,
   cacheKeySuffix: string,
   enableBacklitTranslucency = false,
+  orthoMaskUniforms?: CanopyOrthoMaskUniforms,
+  isSilhouette = false,
 ): void {
+  const hasOrthoMask = Boolean(orthoMaskUniforms);
+  const needWorldPos = enableBacklitTranslucency || hasOrthoMask;
   material.customProgramCacheKey = () =>
-    `pct-canopy-wind-${cacheKeySuffix}-${enableBacklitTranslucency ? 'sss' : 'std'}`;
+    `pct-canopy-wind-${cacheKeySuffix}-${enableBacklitTranslucency ? 'sss' : 'std'}${
+      hasOrthoMask ? (isSilhouette ? '-silmask' : '-omask') : ''
+    }`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uWindStrength = uniforms.uWindStrength;
+    if (orthoMaskUniforms) {
+      shader.uniforms.uOrthoMaskStrength = orthoMaskUniforms.uOrthoMaskStrength;
+      shader.uniforms.uOrthoHalfSize = orthoMaskUniforms.uOrthoHalfSize;
+    }
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
       `#include <common>
-      attribute vec2 aWindParam;
+      attribute vec3 aWindParam;
       uniform float uTime;
       uniform float uWindStrength;
-      ${enableBacklitTranslucency ? 'varying vec3 vCanopyWorldPos;' : ''}`,
+      ${needWorldPos ? 'varying vec3 vCanopyWorldPos;' : ''}`,
     );
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
       if (uWindStrength > 0.0001) {
-        float flex = aWindParam.x;
-        float phase = aWindParam.y;
-        // Slower, deeper forest canopy breeze with asynchronous leaf flutter
-        float boughSway = sin(uTime * 0.95 + phase + position.x * 0.45 + position.z * 0.35);
-        float gust = sin(uTime * 1.85 + phase * 1.4 + position.z * 0.85) * 0.45;
-        float flutter = cos(uTime * 3.6 + phase * 2.1 + position.x * 1.6) * 0.18;
-        float sway = (boughSway + gust + flutter) * flex * uWindStrength;
-        transformed.x += sway * 0.085;
-        transformed.z += (gust * 0.72 - boughSway * 0.38) * flex * uWindStrength * 0.068;
-        transformed.y += sin(uTime * 2.2 + phase) * flex * uWindStrength * 0.022;
+        float macroFlex = aWindParam.x;
+        float treePhase = aWindParam.y;
+        float tipFlutter = aWindParam.z;
+
+        // 1. Spatially continuous canopy macro sway: identical on both sides of every joint
+        float boughSway = sin(uTime * 0.92 + treePhase + position.x * 0.34 + position.z * 0.28);
+        float gust = sin(uTime * 1.72 + treePhase * 1.35 + position.z * 0.62 - position.x * 0.24) * 0.42;
+        float sway = (boughSway + gust) * macroFlex * uWindStrength;
+        transformed.x += sway * 0.082;
+        transformed.z += (gust * 0.72 - boughSway * 0.38) * macroFlex * uWindStrength * 0.064;
+        transformed.y += sin(uTime * 1.65 + treePhase + position.x * 0.25) * macroFlex * uWindStrength * 0.018;
+
+        // 2. Base-anchored local leaf/needle tip flutter (strictly 0 at wood, petioles & blade bases)
+        if (tipFlutter > 0.0001) {
+          float flX = sin(uTime * 3.8 + position.x * 5.2 + position.z * 4.1 + treePhase * 2.1);
+          float flY = cos(uTime * 4.5 + position.z * 5.8 - position.x * 3.7 + treePhase * 1.7);
+          float flAmp = tipFlutter * uWindStrength;
+          transformed.x += flX * flAmp * 0.018;
+          transformed.z += flY * flAmp * 0.015;
+          transformed.y += (flX * 0.6 + flY * 0.4) * flAmp * 0.014;
+        }
       }`,
     );
 
-    if (enableBacklitTranslucency) {
+    if (needWorldPos) {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
@@ -221,9 +249,16 @@ function attachCanopyWindShader(
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <common>',
         `#include <common>
-        varying vec3 vCanopyWorldPos;`,
+        varying vec3 vCanopyWorldPos;
+        ${
+          hasOrthoMask
+            ? 'uniform float uOrthoMaskStrength;\nuniform float uOrthoHalfSize;'
+            : ''
+        }`,
       );
+    }
 
+    if (enableBacklitTranslucency) {
       // Authentic backlit sunlit canopy translucency: thin mesophyll glows warm chartreuse-emerald
       // while darker vascular veins & deeper lower-crown leaves retain rich botanical contrast
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -237,6 +272,26 @@ function attachCanopyWindShader(
         float tissueTrans = smoothstep(0.08, 0.55, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
         vec3 backlitTint = diffuseColor.rgb * vec3(1.18, 1.38, 0.58);
         totalEmissiveRadiance += backlitTint * (0.28 * skyGlow + 0.55 * sunForward) * (0.45 + 0.55 * tissueTrans);`,
+      );
+    }
+
+    if (hasOrthoMask) {
+      // Desaturate everything outside the vertical orthographic 10 x 10 m square column (|x| <= half && |z| <= half)
+      // Applied post-lighting in linear space so colored sun/hemisphere/backlit light never tints exterior B&W foliage.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `#include <opaque_fragment>
+        if (uOrthoMaskStrength > 0.001) {
+          float orthoDist = max(abs(vCanopyWorldPos.x), abs(vCanopyWorldPos.z)) - uOrthoHalfSize;
+          float orthoOutside = smoothstep(-0.04, 0.04, orthoDist) * uOrthoMaskStrength;
+          if (orthoOutside > 0.001) {
+            ${
+              isSilhouette
+                ? 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.56, 0.58, 0.57), orthoOutside);'
+                : 'float luma = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));\nvec3 bwColor = vec3(luma * 0.95 + 0.012);\ngl_FragColor.rgb = mix(gl_FragColor.rgb, bwColor, orthoOutside);'
+            }
+          }
+        }`,
       );
     }
   };
@@ -270,10 +325,11 @@ export function createStaticCanopyBacklitLeafMaterial(
 export function createCanopyTreeMaterialSet(
   leafMap: THREE.Texture,
   barkMap: THREE.Texture,
-  barkBumpMap: THREE.Texture,
+  barkBumpMap: THREE.Texture | undefined,
   treeColorHex: string,
   windUniforms: WindUniforms,
   bumpScale = 0.032,
+  orthoMaskUniforms?: CanopyOrthoMaskUniforms,
 ): CanopyMaterialSet {
   const naturalLeaf = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -283,24 +339,24 @@ export function createCanopyTreeMaterialSet(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  attachCanopyWindShader(naturalLeaf, windUniforms, 'std-leaf', true);
+  attachCanopyWindShader(naturalLeaf, windUniforms, 'std-leaf', true, orthoMaskUniforms, false);
 
   const naturalWood = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: barkMap,
-    bumpMap: barkBumpMap,
+    bumpMap: barkBumpMap ?? null,
     bumpScale,
     vertexColors: true,
-    roughness: 0.92,
+    roughness: 0.9,
     metalness: 0.0,
   });
-  attachCanopyWindShader(naturalWood, windUniforms, 'std-wood', false);
+  attachCanopyWindShader(naturalWood, windUniforms, 'std-wood', false, orthoMaskUniforms, false);
 
   const silhouette = new THREE.MeshBasicMaterial({
     color: 0x121714,
     side: THREE.DoubleSide,
   });
-  attachCanopyWindShader(silhouette, windUniforms, 'basic-sil', false);
+  attachCanopyWindShader(silhouette, windUniforms, 'basic-sil', false, orthoMaskUniforms, true);
 
   const layerLeaf = new THREE.MeshStandardMaterial({
     color: new THREE.Color(treeColorHex),
@@ -308,14 +364,14 @@ export function createCanopyTreeMaterialSet(
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
-  attachCanopyWindShader(layerLeaf, windUniforms, 'std-layer-leaf', false);
+  attachCanopyWindShader(layerLeaf, windUniforms, 'std-layer-leaf', false, orthoMaskUniforms, false);
 
   const layerWood = new THREE.MeshStandardMaterial({
     color: new THREE.Color(treeColorHex).multiplyScalar(0.58),
     roughness: 0.88,
     metalness: 0.0,
   });
-  attachCanopyWindShader(layerWood, windUniforms, 'std-layer-wood', false);
+  attachCanopyWindShader(layerWood, windUniforms, 'std-layer-wood', false, orthoMaskUniforms, false);
 
   return {
     naturalLeaf,

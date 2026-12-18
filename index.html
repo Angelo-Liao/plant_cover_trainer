@@ -21,8 +21,207 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      #pct-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: #F5F4EF;
+        color: #1C2420;
+        font-family: 'Plus Jakarta Sans', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, sans-serif;
+        transition: opacity 320ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      #pct-boot-splash.pct-done {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .pct-boot-card {
+        width: 100%;
+        max-width: 340px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 18px;
+      }
+      .pct-boot-emblem {
+        position: relative;
+        width: 56px;
+        height: 56px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .pct-boot-ring {
+        animation: pct-spin 2.8s linear infinite;
+        transform-origin: 28px 28px;
+      }
+      .pct-boot-leaf {
+        animation: pct-sway 2.2s ease-in-out infinite;
+        transform-origin: 28px 34px;
+      }
+      .pct-boot-title-wrap {
+        text-align: center;
+      }
+      .pct-boot-title {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: #1C2420;
+      }
+      .pct-boot-subtitle {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: #5D6962;
+      }
+      .pct-boot-progress {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .pct-boot-track {
+        width: 100%;
+        height: 5px;
+        border-radius: 999px;
+        background: #E0DDD4;
+        overflow: hidden;
+      }
+      .pct-boot-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        background: #2D6A4F;
+        transform-origin: left center;
+        transform: scaleX(0.06);
+        transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      .pct-boot-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 12px;
+        color: #4D5952;
+      }
+      .pct-boot-pct {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        color: #2D6A4F;
+      }
+      @keyframes pct-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes pct-sway {
+        0%, 100% { transform: rotate(-4deg) scale(1); }
+        50% { transform: rotate(4deg) scale(1.04); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pct-boot-ring,
+        .pct-boot-leaf {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body class="bg-[#F5F4EF] text-[#1C2420] antialiased selection:bg-[#2D6A4F]/15 selection:text-[#1C2420]">
+    <div id="pct-boot-splash" role="status" aria-live="polite" aria-label="載入中">
+      <div class="pct-boot-card">
+        <div class="pct-boot-emblem" aria-hidden="true">
+          <svg width="56" height="56" viewBox="0 0 56 56" fill="none">
+            <rect x="6" y="6" width="44" height="44" rx="10" stroke="#D5D2C8" stroke-width="1.5" />
+            <circle cx="28" cy="28" r="17" stroke="#E0DDD4" stroke-width="1.5" />
+            <path
+              class="pct-boot-ring"
+              d="M28 11 A17 17 0 0 1 45 28"
+              stroke="#2D6A4F"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+            <g class="pct-boot-leaf">
+              <path
+                d="M28 36 C28 28 33 21 38 19 C36 25 33 32 28 36 Z"
+                fill="#2D6A4F"
+                fill-opacity="0.9"
+              />
+              <path
+                d="M28 36 C28 30 24 25 19 23 C20 28 23 33 28 36 Z"
+                fill="#529972"
+                fill-opacity="0.85"
+              />
+              <path d="M28 38 V26" stroke="#1C2420" stroke-opacity="0.35" stroke-width="1.2" stroke-linecap="round" />
+            </g>
+          </svg>
+        </div>
+        <div class="pct-boot-title-wrap">
+          <p class="pct-boot-title">Plant Cover Trainer</p>
+          <p class="pct-boot-subtitle">植物覆蓋度估測訓練平台</p>
+        </div>
+        <div class="pct-boot-progress">
+          <div class="pct-boot-track">
+            <div id="pct-boot-fill" class="pct-boot-fill"></div>
+          </div>
+          <div class="pct-boot-meta">
+            <span id="pct-boot-stage">正在載入 3D 植物引擎…</span>
+            <span id="pct-boot-pct" class="pct-boot-pct">6%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var current = 6;
+        var finished = false;
+        var fillEl = document.getElementById('pct-boot-fill');
+        var pctEl = document.getElementById('pct-boot-pct');
+        var stageEl = document.getElementById('pct-boot-stage');
+        var splashEl = document.getElementById('pct-boot-splash');
+
+        function render(pct, stage) {
+          var clamped = Math.max(current, Math.min(100, Math.round(pct)));
+          current = clamped;
+          if (fillEl) fillEl.style.transform = 'scaleX(' + (clamped / 100) + ')';
+          if (pctEl) pctEl.textContent = clamped + '%';
+          if (stage && stageEl) stageEl.textContent = stage;
+        }
+
+        var timer = window.setInterval(function () {
+          if (finished) return;
+          if (current < 56) {
+            var step = current < 30 ? 4 : current < 46 ? 2 : 1;
+            render(current + step);
+          }
+        }, 140);
+
+        window.__PCT_LOADER__ = {
+          setProgress: function (pct, stage) {
+            if (finished) return;
+            render(pct, stage);
+          },
+          finish: function (stage) {
+            if (finished) return;
+            finished = true;
+            window.clearInterval(timer);
+            render(100, stage || '準備完成');
+            window.setTimeout(function () {
+              if (!splashEl) return;
+              splashEl.classList.add('pct-done');
+              window.setTimeout(function () {
+                if (splashEl && splashEl.parentNode) {
+                  splashEl.parentNode.removeChild(splashEl);
+                }
+              }, 340);
+            }, 140);
+          },
+        };
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
