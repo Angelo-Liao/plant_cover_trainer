@@ -324,7 +324,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
         {/* Section 1: Practice Setup (Difficulty, Density Mode, Optional Target Slider, Scene ID) */}
         <section className="pb-5 border-b border-[#ECEAE2]">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-[#1C2420]">
+            <h2 className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">
               {trainingMode === 'canopy' ? t.canopySettings : t.sceneSettings}
             </h2>
             <button
@@ -484,7 +484,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
           !isSubmitted ? (
             <section className="pt-5">
               <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-base font-semibold text-[#1C2420]">
+                <h2 className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">
                   {t.canopyEstimationTitle}
                 </h2>
                 <span className="font-mono-tabular text-[13px] text-[#68756E] shrink-0">
@@ -592,7 +592,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
                 className="pt-5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-semibold text-[#1C2420]">{t.resultsTitle}</h2>
+                  <h2 className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">{t.resultsTitle}</h2>
                   <div className="flex items-center text-sm font-medium text-[#4D5952]">
                     {canopyFeedback.verdict === 'accurate' ? (
                       <span
@@ -680,7 +680,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
           /* ================= HERBACEOUS QUADRAT MODE (ESTIMATION) ================= */
           <section className="pt-5">
             <div className="mb-3.5">
-              <h2 className="text-base font-semibold text-[#1C2420]">{t.estimationTitle}</h2>
+              <h2 className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">{t.estimationTitle}</h2>
               <p className="mt-1 text-[13px] leading-relaxed text-[#5D6962]">
                 {t.absoluteCoverNote}
               </p>
@@ -785,7 +785,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
               className="pt-5"
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-[#1C2420]">{t.resultsTitle}</h2>
+                <h2 className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">{t.resultsTitle}</h2>
                 <div className="flex items-center text-sm font-medium text-[#4D5952]">
                   <span>{t.meanAbsError}:</span>
                   <span

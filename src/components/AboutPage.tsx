@@ -28,7 +28,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
 
         {/* Page Header */}
         <header className="mt-6 border-b border-[#DCD8CD] pb-7">
-          <h1 className="text-2xl font-bold tracking-tight text-[#1C2420] sm:text-[28px]">
+          <h1 className="notoserifcjktc_regular text-2xl font-bold tracking-tight text-[#1C2420] sm:text-[28px]">
             {t.aboutTitle}
           </h1>
           <p className="mt-3 text-base leading-relaxed text-[#4D5952]">
@@ -38,7 +38,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
 
         {/* Quick 3-Step Guide */}
         <section className="border-b border-[#DCD8CD] py-8">
-          <h2 className="text-lg font-semibold text-[#1C2420]">
+          <h2 className="notoserifcjktc_regular text-lg font-semibold text-[#1C2420]">
             {t.aboutQuickStepsTitle}
           </h2>
           <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-3">
@@ -47,7 +47,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
                 <div className="font-mono-tabular text-sm font-bold text-[#2D6A4F]">
                   {item.step}
                 </div>
-                <h3 className="text-base font-semibold text-[#1C2420]">
+                <h3 className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">
                   {item.title}
                 </h3>
                 <p className="text-[15px] leading-relaxed text-[#4D5952]">
@@ -62,7 +62,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
         <div className="divide-y divide-[#DCD8CD]">
           {t.aboutSections.map((section) => (
             <section key={section.title} className="py-8">
-              <h2 className="text-lg font-semibold text-[#1C2420]">
+              <h2 className="notoserifcjktc_regular text-lg font-semibold text-[#1C2420]">
                 {section.title}
               </h2>
               <div className="mt-3.5 space-y-3.5">
@@ -88,7 +88,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({
 
         {/* Built-in Accuracy Audit Callout & Bottom Return Action */}
         <section className="mt-2 rounded-xl border border-[#DCD8CD] bg-white p-6">
-          <h2 className="text-lg font-semibold text-[#1C2420]">
+          <h2 className="notoserifcjktc_regular text-lg font-semibold text-[#1C2420]">
             {t.aboutAuditCtaTitle}
           </h2>
           <p className="mt-2 text-[15px] leading-relaxed text-[#4D5952]">

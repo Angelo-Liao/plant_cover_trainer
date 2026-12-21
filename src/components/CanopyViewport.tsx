@@ -1040,7 +1040,7 @@ export const CanopyViewport: React.FC<CanopyViewportProps> = ({
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#ECEAE2] p-8 text-center">
         <div className="max-w-md border border-[#E0DDD4] bg-white p-6">
-          <h3 className="text-base font-semibold text-[#1C2420]">
+          <h3 className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">
             {t.webglUnavailableTitle}
           </h3>
           <p className="mt-2 text-sm text-[#4D5952]">{t.webglUnavailableDesc}</p>

@@ -72,9 +72,10 @@ export class AmbientNatureAudioEngine {
     };
 
     this.loadPromise = (async () => {
+      const base = import.meta.env.BASE_URL;
       const [meadowBuf, canopyBuf] = await Promise.all([
-        fetchAndDecode('/audio/meadow-breeze.mp3'),
-        fetchAndDecode('/audio/canopy-breeze.mp3'),
+        fetchAndDecode(`${base}audio/meadow-breeze.mp3`),
+        fetchAndDecode(`${base}audio/canopy-breeze.mp3`),
       ]);
       if (this.disposed) return;
       this.meadowBuffer = meadowBuf;

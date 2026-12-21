@@ -25,7 +25,7 @@ const BenchmarkTable: React.FC<{
   t: TranslationDictionary;
 }> = ({ title, rows, t }) => (
   <section>
-    <h3 className="text-xs font-semibold text-[#1C2420]">{title}</h3>
+    <h3 className="notoserifcjktc_regular text-xs font-semibold text-[#1C2420]">{title}</h3>
     <div className="mt-2.5 overflow-x-auto rounded-lg border border-[#E0DDD4]">
       <table className="w-full text-left text-xs">
         <thead className="border-b border-[#E0DDD4] bg-[#F8F7F3] text-[#4D5952]">
@@ -141,7 +141,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[#ECEAE2] px-6 py-4">
           <div>
-            <h2 id="audit-modal-title" className="text-base font-semibold text-[#1C2420]">
+            <h2 id="audit-modal-title" className="notoserifcjktc_regular text-base font-semibold text-[#1C2420]">
               {t.auditTitle}
             </h2>
             <p className="mt-0.5 text-xs text-[#5D6962]">{t.auditSubtitle}</p>
@@ -202,7 +202,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
           {convergence.length > 0 && (
             <section>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="text-xs font-semibold text-[#1C2420]">
+                <h3 className="notoserifcjktc_regular text-xs font-semibold text-[#1C2420]">
                   {trainingMode === 'canopy'
                     ? t.auditCanopyConvergenceTitle
                     : t.auditConvergenceTitle}

@@ -31,7 +31,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <button
         type="button"
         onClick={() => onTrainingModeChange(trainingMode)}
-        className="text-base font-bold tracking-tight text-[#1C2420] whitespace-nowrap shrink-0 cursor-pointer"
+        className="notoserifcjktc_regular text-base font-bold tracking-tight text-[#1C2420] whitespace-nowrap shrink-0 cursor-pointer"
       >
         {t.appTitle}
       </button>

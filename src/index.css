@@ -24,6 +24,13 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
   }
+
+  h1,
+  h2,
+  h3,
+  .notoserifcjktc_regular {
+    font-family: 'notoserifcjktc', 'Plus Jakarta Sans', 'Noto Sans TC', serif;
+  }
 }
 
 .font-mono-tabular {
